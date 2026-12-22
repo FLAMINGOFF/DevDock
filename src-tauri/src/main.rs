@@ -15,6 +15,8 @@ use tauri::{AppHandle, Manager, RunEvent, Url, WebviewUrl, WebviewWindowBuilder}
 use desk::Desk;
 
 const WINDOW: &str = "main";
+/// 指定参数会替换掉默认值，所以把默认值也写上。
+const BROWSER_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection";
 
 fn main() {
     tauri::Builder::default()
@@ -24,17 +26,23 @@ fn main() {
         .invoke_handler(commands::handler())
         .setup(|app| {
             let data = match std::env::var_os("DEVDOCK_DATA_DIR") {
-                Some(dir) => dir.into(),
+                Some(dir) => std::path::absolute(dir)?,
                 None => app.path().app_local_data_dir()?,
             };
-            app.manage(Desk::new(data));
-            WebviewWindowBuilder::new(app, WINDOW, WebviewUrl::default())
+            let mut window = WebviewWindowBuilder::new(app, WINDOW, WebviewUrl::default())
                 .title("DevDock")
                 .inner_size(1180.0, 780.0)
                 .min_inner_size(400.0, 480.0)
+                .data_directory(data.clone())
                 .on_navigation(is_own_page)
-                .on_new_window(|_, _| NewWindowResponse::Deny)
-                .build()?;
+                .on_new_window(|_, _| NewWindowResponse::Deny);
+            if let Some(port) = debug_port() {
+                window = window.additional_browser_args(&format!(
+                    "{BROWSER_ARGS} --remote-debugging-port={port}"
+                ));
+            }
+            app.manage(Desk::new(data));
+            window.build()?;
             Ok(())
         })
         .build(tauri::generate_context!())
@@ -44,6 +52,14 @@ fn main() {
                 tauri::async_runtime::block_on(app.state::<Desk>().close());
             }
         });
+}
+
+/// 端到端测试通过这个端口驱动 WebView2。只有调试版可以打开。
+fn debug_port() -> Option<u16> {
+    if !cfg!(debug_assertions) {
+        return None;
+    }
+    std::env::var("DEVDOCK_DEBUG_PORT").ok()?.parse().ok()
 }
 
 fn wake(app: &AppHandle) {

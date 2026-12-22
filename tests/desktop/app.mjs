@@ -1,9 +1,9 @@
 //! 通过系统的 WebDriver 驱动真实的桌面程序，不需要额外依赖。
 //!
-//! Linux 使用 webkit2gtk-driver 提供的 WebKitWebDriver，Windows 使用与 Edge 同版本的
+//! Linux 使用 WebKitGTK 自带的 WebKitWebDriver，Windows 使用与 WebView2 同版本的
 //! msedgedriver。每次启动都使用独立的临时数据目录。
 
-import { spawn } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
 import { once } from 'node:events'
 import { createServer } from 'node:net'
 import { join } from 'node:path'
@@ -20,50 +20,62 @@ const program =
 
 /** 启动程序并等待界面出现。`data` 是数据目录，沿用同一个目录即可验证重启后的内容。 */
 export async function launch(data) {
-  const port = await freePort()
-  const driver = spawn(...driverCommand(port), {
-    env: { ...process.env, DEVDOCK_DATA_DIR: data, TAURI_WEBVIEW_AUTOMATION: 'true' },
-    stdio: ['ignore', 'ignore', 'inherit'],
-  })
-  const base = `http://127.0.0.1:${port}`
+  const started = []
+  const start = (command, args, env) => {
+    const child = spawn(command, args, {
+      env: { ...process.env, DEVDOCK_DATA_DIR: data, ...env },
+      stdio: ['ignore', 'ignore', 'inherit'],
+    })
+    started.push(child)
+    return child
+  }
   try {
+    const port = await freePort()
+    const base = `http://127.0.0.1:${port}`
+    let desktop = null
+    let capabilities
+    if (windows) {
+      // 新版 WebView2 不再接受驱动转交的启动参数，所以先启动程序，再让驱动接到调试端口上。
+      const debug = await freePort()
+      desktop = start(program, [], { DEVDOCK_DEBUG_PORT: debug })
+      await until('WebView2 的调试端口', async () => {
+        if (desktop.exitCode !== null) throw new Error(`程序已退出，代码 ${desktop.exitCode}`)
+        return (await fetch(`http://127.0.0.1:${debug}/json/version`)).ok
+      })
+      start(join(process.env.EDGEWEBDRIVER ?? '', 'msedgedriver.exe'), [`--port=${port}`])
+      capabilities = {
+        browserName: 'webview2',
+        'ms:edgeOptions': { debuggerAddress: `127.0.0.1:${debug}` },
+      }
+    } else {
+      start('WebKitWebDriver', [`--port=${port}`], { TAURI_WEBVIEW_AUTOMATION: 'true' })
+      capabilities = { 'webkitgtk:browserOptions': { binary: program } }
+    }
     await until('WebDriver 就绪', async () => (await request(base, 'GET', '/status')).ready)
     const { sessionId } = await request(base, 'POST', '/session', {
-      capabilities: { alwaysMatch: capabilities() },
+      capabilities: { alwaysMatch: capabilities },
     })
-    const app = new App(`${base}/session/${sessionId}`, driver)
+    const app = new App(`${base}/session/${sessionId}`, started.at(-1), desktop)
     await app.see('DevDock')
     return app
   } catch (error) {
-    driver.kill()
+    for (const child of started) child.kill()
     throw error
-  }
-}
-
-function driverCommand(port) {
-  if (!windows) return ['WebKitWebDriver', [`--port=${port}`]]
-  const folder = process.env.EDGEWEBDRIVER ?? ''
-  return [join(folder, 'msedgedriver.exe'), [`--port=${port}`]]
-}
-
-function capabilities() {
-  if (!windows) return { 'webkitgtk:browserOptions': { binary: program } }
-  return {
-    browserName: 'webview2',
-    'ms:edgeChromium': true,
-    'ms:edgeOptions': { binary: program, webviewOptions: {} },
   }
 }
 
 class App {
   #session
   #driver
+  #desktop
   #exited
 
-  constructor(session, driver) {
+  /** `desktop` 是由测试启动的程序。为空表示程序由驱动启动。 */
+  constructor(session, driver, desktop) {
     this.#session = session
     this.#driver = driver
-    this.#exited = once(driver, 'exit')
+    this.#desktop = desktop
+    this.#exited = Promise.all([driver, desktop].filter(Boolean).map(child => once(child, 'exit')))
   }
 
   #call(method, path, body) {
@@ -158,7 +170,12 @@ class App {
 
   /** 正常关闭窗口并等待程序退出。 */
   async close() {
-    await this.#call('DELETE', '/window').catch(() => {})
+    if (this.#desktop) {
+      // 不带 /F 的 taskkill 只向窗口发送关闭请求，与点击关闭按钮相同。
+      spawnSync('taskkill', ['/PID', `${this.#desktop.pid}`])
+    } else {
+      await this.#call('DELETE', '/window').catch(() => {})
+    }
     await this.#call('DELETE', '').catch(() => {})
     this.#driver.kill()
     await this.#exited
