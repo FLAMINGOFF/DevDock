@@ -1,0 +1,65 @@
+name: 界面截图
+
+# 临时：把 Windows 上的画面写进日志，看完就删。
+on:
+  pull_request:
+    paths:
+      - .github/workflows/look.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: look-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: never
+  RUST_VERSION: 1.97.0
+  NODE_VERSION: 22
+
+jobs:
+  look:
+    name: 界面截图
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+      - run: |
+          rustup toolchain install ${{ env.RUST_VERSION }} --profile minimal
+          rustup default ${{ env.RUST_VERSION }}
+      - run: npm ci
+      - run: |
+          node node_modules/@tauri-apps/cli/tauri.js build --debug --no-bundle
+          Copy-Item src-tauri/target/debug/devdock.exe src-tauri/target/debug/after.exe
+      # 去掉底色，作为对照。
+      - run: |
+          $code = Get-Content -Raw src-tauri/src/main.rs
+          $code.Replace('window = window.background_color(color);', 'let _ = color;') | Set-Content src-tauri/src/main.rs
+          node node_modules/@tauri-apps/cli/tauri.js build --debug --no-bundle
+          Copy-Item src-tauri/target/debug/devdock.exe src-tauri/target/debug/before.exe
+          Copy-Item src-tauri/target/debug/after.exe src-tauri/target/debug/devdock.exe
+      - run: cargo build --locked --manifest-path src-tauri/Cargo.toml --example scan --bin harbor-demo
+      - run: .github/webdriver.ps1
+      - run: node tests/desktop/look.mjs
+
+  wizard:
+    name: 安装向导截图
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+      - run: |
+          rustup toolchain install ${{ env.RUST_VERSION }} --profile minimal
+          rustup default ${{ env.RUST_VERSION }}
+      - run: npm ci
+      - run: node node_modules/@tauri-apps/cli/tauri.js build --ci
+      - run: node tests/desktop/look.mjs wizard
