@@ -1,0 +1,16 @@
+name: 提出建议
+description: 缺少的功能，或可以做得更顺手的地方
+labels: [enhancement]
+body:
+  - type: textarea
+    id: situation
+    attributes:
+      label: 你在做什么时遇到了不便
+      description: 说说当时的情景。项目名和路径请换成虚构的写法。
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: 希望怎样
+      description: 可以先对照[设计稿](https://github.com/FLAMINGOFF/DevDock/blob/main/docs/design.md)里首版的范围和后续计划。

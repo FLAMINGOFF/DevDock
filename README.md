@@ -90,6 +90,7 @@ Windows 需要与 WebView2 同版本的 [msedgedriver](https://developer.microso
 
 ## 开发资料
 
+- [故障排查](docs/troubleshooting.md) 按现象列出常见问题、原因和处理办法。
 - [产品与技术设计](docs/design.md) 包含使用流程、架构图、Git 查询、运行状态、前后端接口与验收清单。
 - [SQLite 建表草案](docs/schema.sql) 定义 9 张表及跨项目引用、运行记录、书签快照等约束。之后的结构变化写在 [migrations](src-tauri/migrations)，升级前会自动备份。
 - [数据库契约测试](tests/test_schema.py) 使用虚构样本和内存数据库，[升级测试](tests/test_migrations.py) 在升级后的数据上重复同一组契约。
