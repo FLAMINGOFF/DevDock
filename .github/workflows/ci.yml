@@ -48,6 +48,8 @@ jobs:
         run: node .github/report.mjs 静态检查 cargo clippy --locked --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
       - name: 测试
         run: node .github/report.mjs 测试 cargo test --locked --manifest-path src-tauri/Cargo.toml --no-fail-fast
+      - name: 复审报告的补充用例
+        run: node .github/report.mjs 补充用例 node tests/review.mjs rust
 
   ui:
     name: 界面
@@ -63,6 +65,8 @@ jobs:
         run: node .github/report.mjs 界面检查 npm run check
       - name: 测试
         run: node .github/report.mjs 界面测试 npm test
+      - name: 复审报告的补充用例
+        run: node .github/report.mjs 补充用例 node tests/review.mjs ui
       - name: 类型检查与构建
         run: node .github/report.mjs 界面构建 npm run build
 
