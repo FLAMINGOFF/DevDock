@@ -881,3 +881,85 @@ async fn b1_a_bookmark_remembers_which_version_of_the_task_it_saw() {
     assert!(plan.task.is_none());
     assert_eq!(plan.bookmark.note, "再跑一遍");
 }
+
+#[tokio::test]
+async fn b1_a_task_made_before_permission_belongs_to_the_main_worktree() {
+    let bench = Bench::new();
+    let repo = bench.repo("App");
+    repo.commit("一", &[("a.txt", "1\n")]);
+    repo.detached_worktree(&bench.work().join("App-old"));
+    let app = bench.open();
+    let root = add_root(&app, &bench.work()).await;
+    scan(&app, &root).await;
+    let project = project_at(&app, "App").await.id;
+
+    let draft = |name: &str, worktree_id| TaskDraft {
+        seen: None,
+        project_id: project.clone(),
+        worktree_id,
+        name: name.into(),
+        spec: task(TaskKind::Once, &["test"]),
+    };
+    let bookmark = |worktree_id, task_id: &TaskId| BookmarkDraft {
+        id: None,
+        project_id: project.clone(),
+        worktree_id,
+        material_id: None,
+        file: None,
+        task_id: Some(task_id.clone()),
+        note: String::new(),
+    };
+    // 许可 Git 查询之前还没有工作树，任务和书签都绑定在项目上。
+    let early = app.save_task(draft("许可之前", None)).await.unwrap();
+    let old_mark = app.save_bookmark(bookmark(None, &early)).await.unwrap();
+    app.set_git_access(&project, true).await.unwrap();
+    let trees = app.worktrees(&project).await.unwrap();
+    let id = |name: &str| {
+        let mut found = trees.iter().filter(|tree| tree.key.name() == name);
+        found.next().unwrap().id.clone()
+    };
+    let (main, linked) = (id("App"), id("App-old"));
+    let late = app
+        .save_task(draft("许可之后", Some(main.clone())))
+        .await
+        .unwrap();
+
+    // 两种记法说的是同一个目录，怎样搭配都可以保存，恢复时也不会说它换了位置。
+    let mut marks = vec![old_mark.id];
+    for (place, task) in [
+        (Some(main.clone()), &early),
+        (Some(main.clone()), &late),
+        (None, &early),
+        (None, &late),
+    ] {
+        let saved = app.save_bookmark(bookmark(place, task)).await.unwrap();
+        assert_eq!(saved.task_id.as_ref(), Some(task));
+        marks.push(saved.id);
+    }
+    for mark in &marks {
+        let plan = app.preview_resume(mark).await.unwrap();
+        assert!(!plan.task.unwrap().moved);
+    }
+
+    // 另一个工作树是另一个目录。
+    for task in [&early, &late] {
+        let refused = app
+            .save_bookmark(bookmark(Some(linked.clone()), task))
+            .await;
+        assert_eq!(code(refused), ErrorCode::InvalidInput);
+    }
+    // 任务真的改绑到别处之后，恢复时要说出来。
+    let seen = Some(TaskSeen {
+        id: early.clone(),
+        revision: 1,
+    });
+    let moved = TaskDraft {
+        seen,
+        ..draft("许可之前", Some(linked))
+    };
+    app.save_task(moved).await.unwrap();
+    for (mark, moved) in marks.iter().zip([true, true, false, true, false]) {
+        let plan = app.preview_resume(mark).await.unwrap();
+        assert_eq!(plan.task.unwrap().moved, moved);
+    }
+}

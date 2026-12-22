@@ -158,7 +158,11 @@ impl App {
                     .task(id)
                     .filter(|task| task.project_id == project.id)
                     .ok_or_else(|| AppError::not_found("任务"))?;
-                if task.worktree_id != draft.worktree_id {
+                if !same_directory(
+                    &catalog,
+                    &project.id,
+                    [&task.worktree_id, &draft.worktree_id],
+                ) {
                     return Err(AppError::invalid("任务绑定的目录和要保存的目录不同。"));
                 }
                 Some(BookmarkedTask {
@@ -300,6 +304,20 @@ impl App {
     }
 }
 
+/// 主工作树和项目根是同一个目录，只是登记的方式不同：许可 Git 查询之前绑定的记录没有工作树编号。
+/// 所以按目录的位置判断，不比较编号。
+fn same_directory(
+    catalog: &Catalog,
+    project: &ProjectId,
+    worktrees: [&Option<WorktreeId>; 2],
+) -> bool {
+    let [one, other] = worktrees.map(|worktree| {
+        let directory = catalog.directory(project, worktree.as_ref());
+        directory.map(|(key, _)| key)
+    });
+    one.is_some() && one == other
+}
+
 /// 任务删除时书签里的引用已经一并清空，所以这里总能找到。
 fn check_task(catalog: &Catalog, item: &Bookmark) -> Option<TaskCheck> {
     let saved = item.task.as_ref()?;
@@ -309,6 +327,10 @@ fn check_task(catalog: &Catalog, item: &Bookmark) -> Option<TaskCheck> {
         name: task.name.clone(),
         saved_revision: saved.revision,
         current_revision: task.revision,
-        moved: task.worktree_id != item.worktree_id,
+        moved: !same_directory(
+            catalog,
+            &item.project_id,
+            [&task.worktree_id, &item.worktree_id],
+        ),
     })
 }
