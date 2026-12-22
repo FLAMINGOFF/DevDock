@@ -299,7 +299,7 @@ impl App {
     }
 
     async fn launch(self: &Arc<Self>, task: &Task, planned: &Resolved) -> AppResult<RunView> {
-        self.save_last_end(&task.id).await?;
+        self.save_ends().await?;
         let id = RunId::new();
         let record = self
             .store
@@ -343,7 +343,7 @@ impl App {
                     exit_code: None,
                     error: Some(ErrorCode::LaunchFailed),
                 };
-                self.store.finish_run(&id, end).await?;
+                self.save_end(&id, end).await;
                 self.tasks_changed(&task.project_id);
                 Err(launch_failed(&error))
             }

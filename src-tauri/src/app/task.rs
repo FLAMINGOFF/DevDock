@@ -146,7 +146,7 @@ impl App {
             task_revision: run.task_revision,
             directory: run.cwd_display_path.clone(),
             started_ms: run.started_ms,
-            end: run.end.clone(),
+            end: run.end.clone().or_else(|| self.runs.unsaved_end(&run.id)),
             has_output: self.runs.find(&run.id).is_some(),
         }
     }
@@ -178,6 +178,7 @@ impl App {
     /// 连同运行摘要一起删除。正在运行的任务要先停止。
     pub async fn delete_task(&self, id: &TaskId) -> AppResult<()> {
         let task = self.store.task(id).await?;
+        self.save_ends().await?;
         self.store.delete_task(id).await?;
         self.runs.forget(id);
         self.tasks_changed(&task.project_id);

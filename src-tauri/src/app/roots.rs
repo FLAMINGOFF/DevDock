@@ -136,6 +136,7 @@ impl App {
 
     /// 从列表移除工作区。只删除 DevDock 的记录，磁盘文件不变。
     pub async fn remove_root(&self, root: &RootId) -> AppResult<()> {
+        self.save_ends().await?;
         self.scans.cancel(root);
         self.store.remove_root(root).await?;
         self.session.lock().unwrap().reports.remove(root);

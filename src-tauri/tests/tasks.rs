@@ -139,6 +139,22 @@ impl Harbor {
         self.until_ended(id).await.run.unwrap()
     }
 
+    /// 占住数据库的写锁，和另一个程序正在写入时一样。
+    fn lock(&self) -> rusqlite::Connection {
+        let lock = rusqlite::Connection::open(self.bench.database()).unwrap();
+        lock.execute_batch("BEGIN IMMEDIATE").unwrap();
+        lock
+    }
+
+    /// 数据文件里记下的结果。还没有写入时为空。
+    fn stored_outcome(&self, id: &RunId) -> Option<String> {
+        let connection = rusqlite::Connection::open(self.bench.database()).unwrap();
+        let sql = "SELECT outcome FROM runs WHERE id = ?1";
+        connection
+            .query_row(sql, [id.as_str()], |row| row.get(0))
+            .unwrap()
+    }
+
     async fn view(&self, task: &TaskId) -> TaskView {
         let board = self.app.task_board(&self.project.id).await.unwrap();
         board
@@ -794,6 +810,61 @@ async fn a_failed_start_does_not_borrow_the_earlier_output() {
     assert_eq!(outputs, [true, false, false]);
     let gone = harbor.app.watch_run(&first.id, 0, 0).await;
     assert_eq!(code(gone), ErrorCode::RunFinished);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_result_that_cannot_be_saved_yet_is_shown_and_saved_later() {
+    let harbor = Harbor::new().await;
+    let id = harbor.save("洪峰", task(TaskKind::Once, &["flood"])).await;
+    let run = harbor.run(&id).await;
+    let lock = harbor.lock();
+    harbor.app.stop_run(&run.id, true).await.unwrap();
+    let ended = harbor.until_ended(&run.id).await.run.unwrap();
+    assert_eq!(ended.end.as_ref().unwrap().outcome, Outcome::Stopped);
+
+    // 数据库里还没有结果，页面显示的仍是真实情况。
+    assert_eq!(harbor.stored_outcome(&run.id), None);
+    let view = harbor.view(&id).await;
+    assert_eq!(view.history[0].end, ended.end);
+    assert_eq!(view.run, Some(ended));
+    assert!(harbor.app.active_runs().await.unwrap().is_empty());
+    // 需要写入的操作如实说明原因，不能说成仍在运行。
+    for refused in [
+        harbor.app.delete_task(&id).await,
+        harbor.app.remove_root(&harbor.root).await,
+    ] {
+        let error = refused.unwrap_err();
+        assert_eq!(
+            (error.code, error.retryable),
+            (ErrorCode::StoreFailed, true)
+        );
+        assert!(error.message.contains("还没有写进历史记录"), "{error}");
+    }
+
+    // 放开之后不需要任何操作，后台会自己补上。
+    lock.execute_batch("ROLLBACK").unwrap();
+    let deadline = Instant::now() + PATIENCE;
+    while harbor.stored_outcome(&run.id).is_none() {
+        assert!(Instant::now() < deadline, "一直没有补写");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert_eq!(harbor.stored_outcome(&run.id).unwrap(), "stopped");
+    harbor.app.delete_task(&id).await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn quitting_saves_results_that_are_still_waiting() {
+    let harbor = Harbor::new().await;
+    let id = harbor.save("洪峰", task(TaskKind::Once, &["flood"])).await;
+    let run = harbor.run(&id).await;
+    let lock = harbor.lock();
+    harbor.app.stop_run(&run.id, true).await.unwrap();
+    harbor.until_ended(&run.id).await;
+    assert_eq!(harbor.stored_outcome(&run.id), None);
+    lock.execute_batch("ROLLBACK").unwrap();
+    harbor.app.stop_all_runs().await;
+    assert_eq!(harbor.stored_outcome(&run.id).unwrap(), "stopped");
+    assert_eq!(harbor.app.close_interrupted_runs().await.unwrap(), 0);
 }
 
 #[tokio::test(flavor = "multi_thread")]

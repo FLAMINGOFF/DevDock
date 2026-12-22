@@ -6,7 +6,7 @@
 use std::collections::HashMap;
 use std::io::Read;
 use std::net::IpAddr;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
@@ -39,6 +39,10 @@ const EAGER: Duration = Duration::from_millis(300);
 const RELAXED: Duration = Duration::from_secs(3);
 const CHECK_LIMIT: Duration = Duration::from_secs(2);
 
+/// 结果写不进数据库时，隔这么久再试，之后逐次加倍。
+const SAVE_AGAIN: Duration = Duration::from_millis(500);
+const SAVE_AGAIN_AT_MOST: Duration = Duration::from_secs(60);
+
 /// 输出合并这么久、或够这么多再交给界面。
 const GATHER: Duration = Duration::from_millis(100);
 const FRAME_BYTES: usize = 64 * 1024;
@@ -57,6 +61,15 @@ pub(super) struct Runs {
     pub starting: tokio::sync::Mutex<bool>,
     /// 按启动顺序排列。
     kept: Mutex<Vec<Arc<LiveRun>>>,
+    unsaved: Mutex<Unsaved>,
+}
+
+/// 已经得到结果、但还没有写进数据库的运行。数据库可能正被别的程序占用，也可能磁盘已满。
+#[derive(Default)]
+struct Unsaved {
+    ends: Vec<(RunId, RunEnd)>,
+    /// 后台正在重试。
+    retrying: bool,
 }
 
 impl Default for Runs {
@@ -66,6 +79,7 @@ impl Default for Runs {
             plans: Mutex::default(),
             starting: tokio::sync::Mutex::default(),
             kept: Mutex::default(),
+            unsaved: Mutex::default(),
         }
     }
 }
@@ -111,6 +125,13 @@ impl Runs {
     pub fn forget(&self, task: &TaskId) {
         let mut kept = self.kept.lock().unwrap();
         kept.retain(|run| &run.record.task_id != task);
+    }
+
+    /// 还没有写进数据库的结果。
+    pub fn unsaved_end(&self, id: &RunId) -> Option<RunEnd> {
+        let unsaved = self.unsaved.lock().unwrap();
+        let mut ends = unsaved.ends.iter();
+        ends.find(|(run, _)| run == id).map(|(_, end)| end.clone())
     }
 }
 
@@ -184,8 +205,6 @@ struct State {
     stopping: Option<Stopping>,
     end: Option<RunEnd>,
     leftovers: Vec<String>,
-    /// 结束记录没有写进数据库，下次启动同一任务前再写一次。
-    unsaved: bool,
 }
 
 impl LiveRun {
@@ -405,6 +424,8 @@ impl App {
             }
         });
         futures_util::future::join_all(stops).await;
+        // 仍然写不进去的，下次打开时标为中断。
+        let _ = self.save_ends().await;
     }
 
     pub(super) fn run_changed(&self, run: &LiveRun) {
@@ -502,7 +523,12 @@ impl App {
     }
 
     /// 主进程已经退出：回收其余成员，读完输出，写下结果。
-    async fn wrap_up(&self, run: &LiveRun, code: Option<i32>, readers: [oneshot::Receiver<()>; 2]) {
+    async fn wrap_up(
+        self: &Arc<Self>,
+        run: &LiveRun,
+        code: Option<i32>,
+        readers: [oneshot::Receiver<()>; 2],
+    ) {
         let leftovers = self.reap(run).await;
         let _ = tokio::time::timeout(DRAIN, futures_util::future::join_all(readers)).await;
         let stopped = run.state.lock().unwrap().stopping.is_some();
@@ -513,14 +539,13 @@ impl App {
             exit_code: code,
             error,
         };
-        let saved = self.store.finish_run(&run.record.id, end.clone()).await;
+        self.save_end(&run.record.id, end.clone()).await;
         {
             let mut state = run.state.lock().unwrap();
             state.claim = None;
             state.health = None;
             state.stopping = None;
             state.leftovers = leftovers;
-            state.unsaved = saved.is_err();
             state.end = Some(end);
         }
         self.run_changed(run);
@@ -550,20 +575,56 @@ impl App {
         }
     }
 
-    /// 上次的结束记录如果没有写成功，现在补上。
-    pub(super) async fn save_last_end(&self, task: &TaskId) -> AppResult<()> {
-        let Some(run) = self.runs.latest(task) else {
-            return Ok(());
-        };
-        let end = {
-            let state = run.state.lock().unwrap();
-            state.end.clone().filter(|_| state.unsaved)
-        };
-        if let Some(end) = end {
-            self.store.finish_run(&run.record.id, end).await?;
-            run.state.lock().unwrap().unsaved = false;
+    /// 写下一次运行的结果。暂时写不进去时先记在内存里，由后台重试。
+    pub(super) async fn save_end(self: &Arc<Self>, id: &RunId, end: RunEnd) {
+        if self.store.finish_run(id, end.clone()).await.is_ok() {
+            return;
         }
-        Ok(())
+        let mut unsaved = self.runs.unsaved.lock().unwrap();
+        unsaved.ends.push((id.clone(), end));
+        if !std::mem::replace(&mut unsaved.retrying, true) {
+            tokio::spawn(keep_saving(Arc::downgrade(self)));
+        }
+    }
+
+    /// 立即补写还没有写进数据库的结果。
+    ///
+    /// 数据库里没有结果的运行看起来仍在进行。凡是要求任务已经结束的操作，都先调用这里。
+    pub(super) async fn save_ends(&self) -> AppResult<()> {
+        loop {
+            let first = self.runs.unsaved.lock().unwrap().ends.first().cloned();
+            let Some((id, end)) = first else {
+                return Ok(());
+            };
+            self.store.finish_run(&id, end).await.map_err(|error| {
+                let error = AppError::from(error);
+                let message = format!(
+                    "有任务已经结束，但结果还没有写进历史记录，请稍后再试。{}",
+                    error.message
+                );
+                AppError::new(error.code, message)
+            })?;
+            let mut unsaved = self.runs.unsaved.lock().unwrap();
+            unsaved.ends.retain(|(run, _)| run != &id);
+        }
+    }
+}
+
+/// 反复补写，直到全部写完。等待期间不占着应用，不妨碍关闭数据文件。
+async fn keep_saving(app: Weak<App>) {
+    let mut pause = SAVE_AGAIN;
+    loop {
+        tokio::time::sleep(pause).await;
+        let Some(app) = app.upgrade() else {
+            return;
+        };
+        let _ = app.save_ends().await;
+        let mut unsaved = app.runs.unsaved.lock().unwrap();
+        if unsaved.ends.is_empty() {
+            unsaved.retrying = false;
+            return;
+        }
+        pause = (pause * 2).min(SAVE_AGAIN_AT_MOST);
     }
 }
 
