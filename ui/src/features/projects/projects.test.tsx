@@ -292,6 +292,35 @@ test('仓库换过之后，确认才改绑，之后不再提示', async () => {
   await waitFor(() => expect(screen.queryByRole('alert')).toBeNull())
 })
 
+test('正在看的目录换成别的仓库时直接给出确认，之后重新监听', async () => {
+  const desk = new Desk()
+  desk.on('set_git_access', ({ projectId }) => {
+    desk.view = project()
+    return { projectId, issue: null }
+  })
+  const user = await open(desk, 'Harbor')
+  await waitFor(() => expect(desk.got('watch_project')).toHaveLength(1))
+  desk.view = project({ issue: failure('REPO_CHANGED', '仓库和之前登记的不同。') })
+  await desk.tell({ kind: 'project', projectId: 'harbor' })
+  await user.click(await screen.findByRole('button', { name: '确认使用现在的仓库' }))
+  await desk.tell({ kind: 'project', projectId: 'harbor' })
+  await waitFor(() => expect(screen.queryByRole('alert')).toBeNull())
+  await waitFor(() => expect(desk.got('watch_project')).toHaveLength(2))
+})
+
+test('不能监听时提示手动刷新，读不了仓库时只显示原因', async () => {
+  const desk = new Desk()
+  desk.on('watch_project', () => {
+    throw failure('WATCH_FAILED', '无法监听这个目录的变化。')
+  })
+  await open(desk, 'Harbor')
+  expect(await screen.findByText(/变化不能自动显示/)).toBeVisible()
+  desk.view = project({ issue: failure('GIT_MISSING', '没有找到 Git。') })
+  await desk.tell({ kind: 'project', projectId: 'harbor' })
+  expect(await screen.findByRole('alert')).toHaveTextContent('没有找到 Git')
+  expect(screen.queryByText(/变化不能自动显示/)).toBeNull()
+})
+
 test('工作树还登记在别的项目里时说明在哪里，确认合并后转到这个仓库的项目', async () => {
   const other = card({ id: 'clone', name: '旧克隆' })
   const desk = new Desk({ overview: overview({ projects: [card(), other] }) })

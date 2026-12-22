@@ -49,7 +49,7 @@ function inOrder<T>(task: () => Promise<T>): Promise<T> {
   return result
 }
 
-/** 监听正在显示的目录。返回不能监听的原因，此时只能手动刷新。 */
+/** `enabled` 时监听正在显示的目录。返回不能监听的原因，此时只能手动刷新。 */
 export function useWatch(
   projectId: ProjectId,
   worktreeId: WorktreeId | null,
@@ -69,5 +69,5 @@ export function useWatch(
       inOrder(api.unwatchProject).catch(() => {})
     }
   }, [api, projectId, worktreeId, enabled])
-  return failure
+  return enabled ? failure : null
 }

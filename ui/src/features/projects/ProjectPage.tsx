@@ -46,8 +46,10 @@ function Project({ view, place }: { view: ProjectView; place: ProjectPlace }) {
     null
 
   const check = useRepositoryCheck(project.id, allowed)
-  const watched = tree ? tree.presence : presence
-  const unwatched = useWatch(project.id, tree?.id ?? null, watched === 'present')
+  const failure = check.error ?? view.issue
+  // 读不了仓库时也不能监听。问题解决之后重新开始，仓库可能已经换过。
+  const watchable = (tree ? tree.presence : presence) === 'present' && !failure
+  const unwatched = useWatch(project.id, tree?.id ?? null, watchable)
   const refresh = () => void check.refetch()
   return (
     <>
@@ -58,7 +60,8 @@ function Project({ view, place }: { view: ProjectView; place: ProjectPlace }) {
         refreshing={check.isFetching}
         onRefresh={refresh}
       />
-      {unwatched && presence === 'present' && (
+      {/* 工作树换成别的内容时，列表里已经写明原因，刷新也没有用。 */}
+      {unwatched && unwatched.code !== 'REPO_CHANGED' && (
         <p className="note">这个目录的变化不能自动显示，请用刷新按钮更新。</p>
       )}
       {presence === 'missing' && <Relocate view={view} />}
@@ -79,8 +82,8 @@ function Project({ view, place }: { view: ProjectView; place: ProjectPlace }) {
         </>
       )}
       {allowed && (
-        <Repository view={view} tree={tree} place={place} failure={check.error ?? view.issue}>
-          {check.error?.code === 'REPO_CHANGED' && <Rebind view={view} onDone={refresh} />}
+        <Repository view={view} tree={tree} place={place} failure={failure}>
+          {failure?.code === 'REPO_CHANGED' && <Rebind view={view} onDone={refresh} />}
         </Repository>
       )}
       {!git && <Folder view={view} place={place} />}
