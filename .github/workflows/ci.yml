@@ -1,0 +1,51 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: never
+  RUST_VERSION: 1.97.0
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  contracts:
+    name: 数据库契约
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: python3 -B -m unittest discover -s tests -v
+
+  core:
+    name: 核心 · ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: 安装 Rust
+        run: |
+          rustup toolchain install "$RUST_VERSION" --profile minimal --component clippy,rustfmt
+          rustup default "$RUST_VERSION"
+          git --version
+      - name: 格式
+        working-directory: src-tauri
+        run: cargo fmt --check
+      - name: 静态检查
+        run: .github/report.sh 静态检查 cargo clippy --locked --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
+      - name: 测试
+        run: .github/report.sh 测试 cargo test --locked --manifest-path src-tauri/Cargo.toml --no-fail-fast
