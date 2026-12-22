@@ -86,7 +86,7 @@ impl App {
         }
     }
 
-    fn git(&self) -> Arc<dyn GitReader> {
+    pub fn git(&self) -> Arc<dyn GitReader> {
         Arc::clone(&self.git.read().unwrap())
     }
 

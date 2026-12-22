@@ -59,6 +59,11 @@ impl GitCli {
         Self::with_program(find_git(), GitLimits::default())
     }
 
+    /// 使用用户指定的 Git。
+    pub fn at(program: PathBuf) -> Self {
+        Self::with_program(Some(program), GitLimits::default())
+    }
+
     /// `program` 为空表示系统没有 Git，此时所有查询返回 [`GitError::Missing`]。
     pub fn with_program(program: Option<PathBuf>, limits: GitLimits) -> Self {
         Self {
