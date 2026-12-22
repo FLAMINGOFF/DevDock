@@ -1,0 +1,246 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>DevDock · 桌面交互原型</title>
+<style>
+  :root{color-scheme:light dark}
+  body{margin:0 auto;padding:clamp(0px,4vw,50px);max-width:1100px;background:light-dark(#f1f3f8,#0f1116)}
+  @media(max-width:580px){body{padding:0}}
+</style>
+</head>
+<body>
+<noscript>请启用 JavaScript 查看交互原型。</noscript>
+<div id="devdock-demo" lang="zh-CN" aria-label="DevDock 工作区">
+<style>
+#devdock-demo{--dd-base:light-dark(#fff,#181b22);--dd-rail:light-dark(#f6f7fa,#14171d);--dd-text:light-dark(#172336,#ecf0f7);--dd-sub:light-dark(#56647a,#a8b6cb);--dd-line:light-dark(#dfe4ec,#343b49);--dd-soft:light-dark(#edf2ff,#243452);--dd-ink:light-dark(#294fc6,#a3bdff);--dd-ok:light-dark(#127153,#7cdcb6);--dd-warn:light-dark(#924917,#ffbe7d);--dd-red:light-dark(#b5424a,#ff9a93);--dd-action:light-dark(#2b52cc,#acc2ff);--dd-on:light-dark(#fff,#122649);--dd-round:13px;--dd-row:11px;container-type:inline-size;font:14px/1.55 "Segoe UI","Microsoft YaHei UI","PingFang SC",sans-serif;background:var(--dd-base);color:var(--dd-text);border:1px solid var(--dd-line);border-radius:var(--dd-round);overflow-wrap:anywhere;overflow:hidden;text-align:left}
+#devdock-demo *{box-sizing:border-box;min-width:0}
+#devdock-demo button,#devdock-demo select{font:inherit;color:inherit;background:none;border:0;letter-spacing:inherit;text-align:left;padding:0;line-height:inherit;cursor:pointer;white-space:normal}
+#devdock-demo [hidden]{display:none}
+#devdock-demo button:focus-visible,#devdock-demo select:focus-visible{outline:2px solid var(--dd-ink);outline-offset:-2px}
+#devdock-demo code,#devdock-demo .num{font:12px/1.6 Consolas,"SFMono-Regular",monospace;font-variant-numeric:tabular-nums;padding:0;background:transparent;color:inherit;white-space:normal}
+#devdock-demo h2,#devdock-demo h3,#devdock-demo p{margin:0;line-height:1.5}
+#devdock-demo h2{font-size:21px;font-weight:660;letter-spacing:-.5px}
+#devdock-demo h3{font-size:15px;font-weight:620}
+#devdock-demo b{font-weight:620}
+#devdock-demo svg{display:inline-block;flex:none;width:16px;height:16px;vertical-align:middle}
+#devdock-demo .line,#devdock-demo .ch{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+#devdock-demo .line{justify-content:space-between}
+#devdock-demo .cap{font-size:12px;color:var(--dd-sub)}
+#devdock-demo .strong{color:var(--dd-ink)}
+#devdock-demo .yes{color:var(--dd-ok)}
+#devdock-demo .warn{color:var(--dd-warn)}
+#devdock-demo .no{color:var(--dd-red)}
+#devdock-demo .head{padding:11px 15px;display:flex;align-items:center;gap:10px;border-bottom:1px solid var(--dd-line);min-height:51px;flex-wrap:wrap}
+#devdock-demo .word{font-size:17px;font-weight:690;letter-spacing:-.45px;gap:7px}
+#devdock-demo .word svg{width:26px;height:26px}
+#devdock-demo .demo{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--dd-sub);border-left:1px solid var(--dd-line);padding-left:12px;margin-left:3px}
+#devdock-demo .layout{display:grid;grid-template-columns:206px minmax(0,1fr)}
+#devdock-demo .rail{padding:18px 10px;background:var(--dd-rail);border-right:1px solid var(--dd-line)}
+#devdock-demo .label{padding:0 9px 10px;font-size:12px;color:var(--dd-sub);letter-spacing:.06em;font-weight:560}
+#devdock-demo .project{display:flex;align-items:center;width:100%;gap:9px;padding:10px 8px;border-radius:8px;margin-bottom:4px;font-size:13px;font-weight:540}
+#devdock-demo .project[aria-pressed=true]{color:var(--dd-ink);background:var(--dd-soft);font-weight:650}
+#devdock-demo .project svg{width:15px;height:15px}
+#devdock-demo .project:hover,#devdock-demo .act:hover,#devdock-demo .entry:hover{background:color-mix(in srgb,var(--dd-sub) 9%,var(--dd-base));color:var(--dd-ink)}
+#devdock-demo .bookmark{border-top:1px solid var(--dd-line);margin-top:20px;padding-top:17px}
+#devdock-demo .memo{padding:7px 9px;text-align:left;display:grid;gap:6px;font-size:13px}
+#devdock-demo .main{padding:19px 22px 18px}
+#devdock-demo .mini{display:none}
+#devdock-demo .act{display:inline-flex;align-items:center;justify-content:center;gap:6px;border:1px solid var(--dd-line);border-radius:7px;padding:7px 11px;font-weight:550;font-size:13px;background:var(--dd-base);max-width:100%}
+#devdock-demo .act.primary{background:var(--dd-action);color:var(--dd-on);border-color:var(--dd-action)}
+#devdock-demo .act.primary:hover{filter:brightness(1.1)}
+#devdock-demo .act svg{width:14px;height:14px}
+#devdock-demo .subline{font-size:12px;color:var(--dd-sub);margin-top:6px;gap:12px}
+#devdock-demo .subline svg{width:13px;height:13px}
+#devdock-demo .nav{display:flex;align-items:center;gap:22px;border-bottom:1px solid var(--dd-line);margin-top:14px;flex-wrap:wrap}
+#devdock-demo .nav button{display:flex;align-items:center;gap:6px;justify-content:center;padding:9px 0 10px;font-size:13px;color:var(--dd-sub);border-bottom:2px solid transparent;margin-bottom:-1px}
+#devdock-demo .nav button[aria-pressed=true]{color:var(--dd-ink);border-color:var(--dd-action);font-weight:640}
+#devdock-demo .split{display:grid;grid-template-columns:minmax(190px, .94fr) minmax(245px,1.16fr);gap:20px;margin-top:18px}
+#devdock-demo .entry{position:relative;display:flex;align-items:center;gap:10px;padding:var(--dd-row) 10px;width:100%;border-radius:7px;font-size:13px}
+#devdock-demo .entry .rev{display:grid;gap:2px;flex:1}
+#devdock-demo .entry svg{width:16px}
+#devdock-demo .entry[aria-pressed=true]{background:var(--dd-soft);color:var(--dd-ink);box-shadow:inset 3px 0 var(--dd-action)}
+#devdock-demo .entry[aria-pressed=true] b{font-weight:650}
+#devdock-demo .entry .tip{font-size:11px}
+#devdock-demo .sheet{border:1px solid var(--dd-line);border-radius:10px;padding:16px;align-self:start;display:grid;gap:14px}
+#devdock-demo .path{padding:10px 11px;border-radius:7px;background:var(--dd-rail);font-size:12px;overflow-wrap:anywhere}
+#devdock-demo .path code{font-size:12px}
+#devdock-demo .file{display:flex;align-items:center;gap:9px;font-size:13px;padding:6px 0}
+#devdock-demo .file svg{color:var(--dd-sub);width:15px}
+#devdock-demo .fine{border-top:1px solid var(--dd-line);padding-top:12px}
+#devdock-demo .foot{font-size:12px;background:var(--dd-rail);color:var(--dd-sub);padding:9px 15px;border-top:1px solid var(--dd-line)}
+#devdock-demo .foot svg{width:14px;height:14px}
+#devdock-demo .stack{display:grid;gap:15px;margin-top:19px}
+#devdock-demo .row{display:flex;justify-content:space-between;gap:10px;border-bottom:1px solid var(--dd-line);padding:6px 1px;font-size:13px;align-items:center;flex-wrap:wrap}
+#devdock-demo .row:last-child{border-bottom:0}
+#devdock-demo .stripe{height:6px;display:flex;gap:2px;border-radius:8px;overflow:hidden}
+#devdock-demo .stripe i{background:var(--dd-ok)}
+#devdock-demo .stripe i+i{background:var(--dd-red)}
+#devdock-demo .combo{border:1px solid var(--dd-line);padding:6px 8px;background:var(--dd-base);border-radius:6px;color:var(--dd-text);font-size:13px;max-width:100%}
+#devdock-demo .details{font-size:13px;color:var(--dd-sub)}
+#devdock-demo .esc{display:flex;flex-wrap:wrap;gap:12px;align-items:center}
+#devdock-demo .esc label{display:inline-flex;align-items:center;gap:7px;cursor:pointer;font-size:13px}
+#devdock-demo .esc input{accent-color:var(--dd-action);height:16px;width:16px;margin:0}
+@container(max-width:860px){
+#devdock-demo .layout{display:block}
+#devdock-demo .rail{display:none}
+#devdock-demo .mini{display:flex}
+#devdock-demo .main{padding:15px}
+#devdock-demo .head{padding:9px 14px}
+}
+@container(max-width:566px){
+#devdock-demo .split{display:block;margin-top:12px}
+#devdock-demo .entries{display:none}
+#devdock-demo .pick{display:flex;margin:0 0 12px}
+#devdock-demo .main{padding:12px}
+#devdock-demo .sheet{padding:12px;gap:12px}
+#devdock-demo .nav{gap:14px}
+#devdock-demo .nav button svg{display:none}
+#devdock-demo .nav button{font-size:13px}
+#devdock-demo h2{font-size:18px}
+#devdock-demo .head{padding:10px 12px}
+#devdock-demo .foot{padding:9px 12px}
+}
+@container(min-width:567px){#devdock-demo .pick{display:none}}
+@media(pointer:coarse){#devdock-demo button,#devdock-demo select,#devdock-demo .esc label{min-height:44px}}
+</style>
+<header class="head">
+  <div class="word ch"><svg width="26" height="26" viewBox="0 0 28 28" aria-hidden="true"><rect width="28" height="28" rx="8" fill="var(--dd-action)"/><path d="m6 10 8-4 8 4-8 4zM6 14l8 4 8-4M6 18l8 4 8-4" fill="none" stroke="var(--dd-on)" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"/></svg>DevDock</div>
+  <span class="demo">示例工作区 · 交互演示</span>
+  <div class="mini ch" id="dd-narrow"></div>
+</header>
+<div class="layout">
+  <div class="rail" id="dd-left"></div>
+  <div class="main" id="dd-main"></div>
+</div>
+<div class="line foot" id="dd-foot" role="status" aria-live="polite"></div>
+</div>
+<script>
+(()=>{
+const root=document.getElementById('devdock-demo')
+const at=s=>root.querySelector(s)
+const paths={
+  git:'M6 3v12m12-6c0 6-4 6-8 6M9 18a3 3 0 1 1-6 0 3 3 0 0 1 6 0Zm12-12a3 3 0 1 1-6 0 3 3 0 0 1 6 0Z',
+  folder:'M3 6a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Zm0 4h18',
+  file:'M6 3h8l5 5v13H5V3h1Zm7 0v6h6M9 13h6m-6 4h4',
+  compare:'M6 15V6m0 0L3 9m3-3 3 3m9 0v9m0 0-3-3m3 3 3-3M3 18a3 3 0 1 0 6 0 3 3 0 0 0-6 0ZM15 6a3 3 0 1 0 6 0 3 3 0 0 0-6 0Z',
+  check:'m5 12 4 4L19 6',
+  bookmark:'M6 21V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v17l-6-4-6 4Z',
+  run:'M6 4v16l13-8Z',
+  stop:'M5 5h14v14H5Z',
+  terminal:'M3 5h18v14H3Zm4 4 3 3-3 3m6 0h4',
+  stack:'m3 8 9-5 9 5-9 5-9-5Zm0 5 9 5 9-5m-18 4 9 5 9-5',
+  arrow:'m9 6 6 6-6 6',
+  here:'M3 12h5m8 0h5M8 12a4 4 0 1 0 8 0 4 4 0 1 0-8 0Z'
+}
+const icon=k=>'<svg viewBox="0 0 24 24" aria-hidden="true" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="'+paths[k]+'"/></svg>'
+const act=(id,name,ic='',primary=false)=>'<button type="button" class="act'+(primary?' primary':'')+'" data-do="'+id+'">'+(ic?icon(ic):'')+name+'</button>'
+const pick=(id,options,sel,label)=>'<select class="combo" data-change="'+id+'" aria-label="'+label+'">'+options.map((v,i)=>'<option value="'+i+'"'+(i===sel?' selected':'')+'>'+v+'</option>').join('')+'</select>'
+const projects=['HarborAPI','MapGarden','FieldNotes']
+const files=[['第六轮验收报告','f8a31d2','review6'],['第五轮验收报告','f8a31d2','review'],['第四轮验收报告','c635e2b','review'],['第三轮验收报告','b51d46a','review'],['第二轮验收报告','ae219c0','review'],['验收报告','0de55ed','review']]
+const changes=[['c635e2b',25,1024,276],['d7b420e',9,341,14],['b51d46a',35,3137,493],['ae219c0',37,4909,475],['f8a31d2',0,0,0]]
+const prevFiles=[['README.md',4,0],['cmd/harbor/routes_test.go',69,0],['cmd/harbor/setup_cmd.go',57,8],['internal/config/files.go',11,1],['internal/setup/install.go',14,0],['internal/setup/install_test.go',22,0],['internal/manager/manager.go',76,5],['internal/manager/manager_test.go',84,0],['internal/proxy/routes_test.go',4,0]]
+const getState=o=>{
+  const v=o?.privateContent||{}
+  const ok=(n,len)=>Number.isInteger(n)&&n>=0&&n<len?n:0
+  return {project:ok(v.project,3),page:ok(v.page,3),file:ok(v.file,6),base:ok(v.base,5),chosen:ok(v.chosen,32),saved:v.saved&&{project:ok(v.saved.project,3),file:ok(v.saved.file,6),page:ok(v.saved.page,3),base:ok(v.saved.base,5)}}
+}
+let s=getState()
+try { s=getState(JSON.parse(localStorage.getItem('devdock.demo.v1'))) } catch {}
+let msg='',busy=true,port=8080,stage='off',timer
+const note=()=>s.saved?(s.saved.project===0?[files[s.saved.file][0],changes[s.saved.base][0]+' → f8a31d2','Harbor 演示服务'][s.saved.page]:projects[s.saved.project]):''
+const save=()=>{try{localStorage.setItem('devdock.demo.v1',JSON.stringify({privateContent:s}))}catch{}}
+function materialPage(){
+  const [title,rev,suffix]=files[s.file]
+  const known=s.file!==5,selected=(s.chosen&(1<<s.file))!==0
+  const row=(name,ic='file')=>'<div class="file">'+icon(ic)+name+'</div>'
+  const list=files.map(([name,id],i)=>'<button type="button" class="entry" data-do="file'+i+'" aria-pressed="'+(s.file===i)+'">'+icon('folder')+'<span class="rev"><b>'+name+'</b><span class="ch cap"><code>'+id+'</code><span class="tip '+(i===5?'warn':s.chosen&(1<<i)?'yes':'')+'">'+(i===5?'未解析':s.chosen&(1<<i)?'已确认':i<2?'当前版本':'历史版本')+'</span></span></span>'+icon('arrow')+'</button>').join('')
+  const hint=selected?'已确认此目录与提交的关联。':known?(s.file<2?'同一提交有两份资料，可分别确认。':'目录名与本地提交前缀匹配，待确认。'):'本地没有唯一匹配的提交。保留原短号，暂不绑定。'
+  return '<div class="split"><div class="entries">'+list+'</div><div class="pick ch">'+pick('file',files.map(f=>f[0]+' · '+f[1]),s.file,'选择资料')+'</div>'+
+    '<div class="sheet"><div><div class="cap ch">'+icon('here')+'<code>'+rev+'</code><span class="'+(selected?'yes':known?'strong':'warn')+'">'+(selected?'已确认':known?'建议关联':'待核实')+'</span></div><h3 style="margin-top:7px">'+title+'.md</h3></div>'+
+    '<div class="path"><div class="cap">资料目录</div><code>HarborAPI-'+suffix+'-'+rev+'</code></div>'+
+    '<div>'+row('results.txt')+(s.file<2?row('验收步骤.md'):'')+row('HarborAPI-'+rev+'-'+(s.file===0?'review6':'review')+'.zip','stack')+'</div>'+
+    '<div class="fine"><p class="details">'+hint+'</p><div class="ch" style="margin-top:12px">'+(known?act('confirm',selected?'撤销确认':'确认关联',selected?'':'check',!selected)+act('compare','对比当前','compare'):act('remember','稍后核实','bookmark'))+'</div></div></div></div>'
+}
+function comparePage(){
+  const [base,n,plus,minus]=changes[s.base]
+  const counts=(p,m)=>'<span class="ch num"><span class="yes">+'+p+'</span><span class="no">−'+m+'</span></span>'
+  let detail=s.base===1?prevFiles.map(([name,p,m])=>'<div class="row"><code>'+name+'</code>'+counts(p,m)+'</div>').join(''):n?'<div class="ch">'+act('prev','展开最近一次提交的 9 个文件','file')+'</div>':'<div class="details">第五轮和第六轮的目录名指向相同提交，报告仍单独保留。</div><div class="ch">'+act('fourth','选择第四轮比较','compare',true)+'</div>'
+  return '<div class="stack"><div class="ch"><span class="cap">基准</span>'+pick('base',['c635e2b · 第四轮','d7b420e · 上次提交','b51d46a · 第三轮','ae219c0 · 第二轮','f8a31d2 · 第五、六轮'],s.base,'基准版本')+'<span>→</span><code>main · f8a31d2</code></div>'+
+    '<div class="sheet"><div class="line"><h3>'+(n?n+' 个文件发生变化':'提交内容相同')+'</h3>'+counts(plus,minus)+'</div>'+
+    (n?'<div class="stripe"><i style="flex:'+plus+'"></i><i style="flex:'+minus+'"></i></div>':'')+
+    '<div class="cap">提交快照比较 · '+base+' → f8a31d2</div>'+detail+'</div><div class="ch yes">'+icon('check')+'<span>主工作树没有未提交改动</span></div></div>'
+}
+function taskPage(){
+  const on=stage==='ready'||stage==='starting',block=stage==='conflict'
+  const status={off:'未启动',conflict:'端口冲突',starting:'进程已启动',ready:'已就绪'}[stage]
+  const c=block?'warn':stage==='ready'?'yes':'strong'
+  return '<div class="stack"><div class="line"><h3 class="ch">'+icon('terminal')+' Harbor 演示服务</h3><b class="'+c+'">'+status+'</b></div>'+
+    '<div class="path"><div class="cap">HarborAPI / 主工作树 · 假设已构建</div><code>bin/harbor.exe demo -fast -listen 127.0.0.1:'+port+'</code></div>'+
+    '<div class="sheet"><div class="line"><span>进程归属</span><span class="details">'+(on?'DevDock · 本次运行':'未创建进程')+'</span></div><div class="line"><span>端口 <code>'+port+'</code></span><span class="'+c+'">'+(on?'已监听':busy&&port===8080?'其他程序占用':'可用')+'</span></div><div class="line"><code>GET /health</code><span class="details">'+(stage==='ready'?'200 · HarborAPI':on?'检查中…':'尚未检查')+'</span></div></div>'+
+    (block?'<p class="warn" role="alert">8080 已被占用。保留原进程，改用备用端口启动。</p>':'')+
+    '<div class="esc">'+(on?act('stop','停止本次服务','stop'):block?act('switch','改用 8081 并启动','run',true)+act('cancel','取消'):act('start','确认并模拟启动','run',true)+'<label><input data-change="busy" type="checkbox" '+(busy?'checked':'')+'>模拟 8080 被占用</label>')+'</div></div>'
+}
+function render(focus){
+  const harbor=s.project===0
+  const nav=['关联资料','版本对比','任务与服务']
+  const tags=['folder','compare','terminal']
+  const proj=projects[s.project]
+  at('#dd-narrow').innerHTML=pick('project',projects,s.project,'切换项目')+(s.saved?act('resume','继续','bookmark'):'')+(stage==='ready'||stage==='starting'?act('service','Harbor · '+port,'terminal'):'')
+  at('#dd-left').innerHTML='<div class="label">项目</div>'+projects.map((name,i)=>'<button type="button" data-do="project'+i+'" class="project" aria-pressed="'+(i===s.project)+'">'+icon(['git','folder','file'][i])+name+'</button>').join('')+
+    '<div class="bookmark"><div class="label">续做书签</div><div class="memo">'+(s.saved?'<span>'+note()+'</span><span class="cap">'+projects[s.saved.project]+'</span>'+act('resume','继续上次工作','bookmark'):'<span class="cap">保存当前查看的位置，下次从这里继续。</span>')+'</div></div>'+
+    (stage==='ready'||stage==='starting'?'<div class="bookmark"><div class="label">运行中</div>'+act('service','Harbor · '+port,'terminal')+'</div>':'')
+  const plain=s.project===1
+  const info=plain?['本地网页项目','MapGarden.html','README.md','build.cjs']:['设计资料项目','output/FieldNotes_Design_v0.2_zh-CN.md','output/FieldNotes_Design_zh-CN.md','output/pdf']
+  const heading='<div class="line"><h2>'+proj+'</h2>'+act('remember','保存位置','bookmark')+'</div>'
+  at('#dd-main').innerHTML=heading+(harbor?
+    '<div class="ch subline"><span>'+icon('git')+' main</span><code>f8a31d2</code><span>1 个工作树</span><span class="yes">'+icon('check')+' 无改动</span></div>'+
+    '<div class="nav" role="group" aria-label="项目视图">'+nav.map((name,i)=>'<button type="button" data-do="nav'+i+'" aria-pressed="'+(i===s.page)+'">'+icon(tags[i])+name+(i===0?' 6':'')+'</button>').join('')+'</div>'+
+    [materialPage,comparePage,taskPage][s.page]():
+    '<div class="cap">'+info[0]+' · 普通目录</div><div class="stack"><div class="sheet"><h3>项目文件</h3>'+info.slice(1).map((p,i)=>'<div class="file">'+icon(i===2&&!plain?'folder':'file')+'<code>'+p+'</code></div>').join('')+'</div><div class="ch">'+(s.saved?act('resume','继续 · '+note(),'bookmark',true):act('project0','返回 HarborAPI','git'))+'</div></div>')
+  at('#dd-foot').innerHTML='<span class="ch">'+icon('stack')+(msg||'虚构项目 · 操作均为模拟')+'</span><span>不会改动文件或启动程序</span>'
+  if(focus){const el=[...root.querySelectorAll('[data-do],[data-change]')].find(x=>(x.dataset.do===focus||x.dataset.change===focus)&&x.getClientRects().length);el?.focus({preventScroll:true})}
+}
+function start(){
+  stage='starting'
+  msg='已创建模拟进程，正在检查就绪状态'
+  clearTimeout(timer)
+  timer=setTimeout(()=>{stage='ready';msg='模拟服务已就绪 · '+port;render()},850)
+}
+root.addEventListener('click',e=>{
+  const a=e.target.closest('[data-do]')?.dataset.do
+  if(!a)return
+  msg=''
+  let focus=a
+  const i=Number(a.slice(-1))
+  if(a.startsWith('project')){s.project=i;s.page=0}
+  if(a.startsWith('file'))s.file=i
+  if(a.startsWith('nav'))s.page=i
+  if(a==='confirm'&&s.file<5){s.chosen^=1<<s.file;msg=(s.chosen&(1<<s.file)?'已确认 · ':'已撤销 · ')+files[s.file][0]}
+  if(a==='compare'){s.page=1;s.base=changes.findIndex(c=>c[0]===files[s.file][1]);focus='nav1'}
+  if(a==='prev'||a==='fourth'){s.base=a==='prev'?1:0;focus='base'}
+  if(a==='remember'){s.saved={project:s.project,file:s.file,page:s.page,base:s.base};msg='已保存 · '+note()}
+  if(a==='resume'&&s.saved){Object.assign(s,s.saved);msg='已恢复位置 · '+note()}
+  if(a==='service'){s.page=2;s.project=0}
+  if(a==='start'){if(busy){stage='conflict';msg='端口预检未通过';focus='switch'}else{start();focus='stop'}}
+  if(a==='switch'){port=8081;start();focus='stop'}
+  if(a==='stop'||a==='cancel'){clearTimeout(timer);stage='off';port=8080;msg=a==='stop'?'本次服务已停止':'已取消启动';focus='start'}
+  render(focus);save()
+})
+root.addEventListener('change',e=>{
+  const k=e.target.dataset.change
+  if(!k)return
+  msg=''
+  if(k==='busy')busy=e.target.checked
+  else if(['file','project','base'].includes(k))s[k]=Number(e.target.value)
+  if(k==='project')s.page=0
+  render(k);save()
+})
+render()
+})()
+</script>
+</body>
+</html>
