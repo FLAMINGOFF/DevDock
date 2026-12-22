@@ -10,7 +10,7 @@ use ts_rs::TS;
 
 use super::updates::Change;
 use super::{App, blocking};
-use crate::adapters::fs;
+use crate::adapters::fs::{self, discover};
 use crate::domain::catalog::{GitAccess, Project, Root};
 use crate::domain::ids::{ProjectId, WorktreeId};
 use crate::domain::location::PathKey;
@@ -79,6 +79,7 @@ impl App {
         let project = self.store.project(project).await?;
         require_git(&project)?;
         let roots = self.store.roots().await?;
+        let common = self.store.common_dir(&project.id).await?;
         if let Some(id) = worktree {
             let worktree = self.store.worktree(id).await?;
             if worktree.project_id != project.id {
@@ -87,8 +88,10 @@ impl App {
                     "这个工作树不属于当前项目。",
                 ));
             }
-            let dir = verify_in_roots(&roots, &worktree.key).await?;
-            return Ok(GitScope { dir });
+            let dir = verify_member(&roots, &worktree.key, common).await?;
+            return Ok(GitScope {
+                dir: dir.ok_or_else(|| replaced(worktree.key == project.key))?,
+            });
         }
         // 主工作树可能暂时离线，此时换用同一仓库的其他工作树。裸仓库没有工作树，用登记目录。
         let mut keys = vec![project.key];
@@ -96,13 +99,13 @@ impl App {
             keys.push(worktree.key);
         }
         let mut first_error = None;
-        for key in keys {
-            match verify_in_roots(&roots, &key).await {
-                Ok(dir) => return Ok(GitScope { dir }),
-                Err(error) => {
-                    first_error.get_or_insert(error);
-                }
-            }
+        for (index, key) in keys.into_iter().enumerate() {
+            let error = match verify_member(&roots, &key, common.clone()).await {
+                Ok(Some(dir)) => return Ok(GitScope { dir }),
+                Ok(None) => replaced(index == 0),
+                Err(error) => error,
+            };
+            first_error.get_or_insert(error);
         }
         Err(first_error.expect("至少检查过登记目录"))
     }
@@ -116,6 +119,58 @@ pub(super) fn require_git(project: &Project) -> AppResult<()> {
         ErrorCode::GitNotAllowed,
         format!("还没有允许读取「{}」的 Git 状态。", project.name),
     ))
+}
+
+/// 复核目录仍在原处，并且仍属于 `common` 这个仓库，否则会把别的仓库的状态当成它的。已经换成
+/// 别的内容时返回空。还没有登记过仓库的项目不比较。
+async fn verify_member(
+    roots: &[Root],
+    key: &PathKey,
+    common: Option<PathKey>,
+) -> AppResult<Option<PathBuf>> {
+    let dir = verify_in_roots(roots, key).await?;
+    let key = key.clone();
+    blocking(move || {
+        let same = common.is_none_or(|common| {
+            // 裸仓库自己就是公共目录，里面没有 `.git`。
+            common.same_place(&key) || !discover::membership(&key).excludes(&common)
+        });
+        Ok::<_, AppError>(same.then_some(dir))
+    })
+    .await
+}
+
+fn replaced(project_folder: bool) -> AppError {
+    let message = if project_folder {
+        "这个目录对应的仓库和之前登记的不同。"
+    } else {
+        "这里已经换成别的内容，不再是这个仓库的工作树。绑定着它的任务和书签都删除或改绑之后，\
+         它会从列表里消失。"
+    };
+    AppError::new(ErrorCode::RepoChanged, message)
+}
+
+impl App {
+    /// 目录只改了大小写时沿用原来的登记，位置改成磁盘现在的写法。
+    ///
+    /// Git 返回的总是现在的写法。不先统一，仓库会被当成换过，工作树会被当成在工作区之外。
+    /// `base` 读不到时，磁盘多半没有连接，不再逐个尝试 `inside`。
+    pub(super) async fn follow_case(&self, base: &PathKey, inside: Vec<PathKey>) -> AppResult<()> {
+        let base = base.clone();
+        let renamed = blocking(move || {
+            let now = |key: PathKey| {
+                let actual = fs::locate(key.as_path()).ok()?;
+                (key != actual && key.same_place(&actual)).then_some((key, actual))
+            };
+            fs::locate(base.as_path()).map(|_| inside.into_iter().filter_map(now).collect())
+        })
+        .await
+        .unwrap_or_else(|_: AppError| Vec::new());
+        if renamed.is_empty() {
+            return Ok(());
+        }
+        Ok(self.store.follow_case(renamed).await?)
+    }
 }
 
 /// 找到包含该位置的最深一层工作区，并复核目录仍在原处。

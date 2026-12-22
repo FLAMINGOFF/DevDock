@@ -63,6 +63,28 @@ pub struct Project {
     pub hidden: bool,
 }
 
+/// 目录里的 `.git` 说明它现在属于哪个仓库。不运行 Git 就能得到。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Membership {
+    /// 没有 `.git`，或只是别的仓库的子模块。
+    None,
+    /// 有 `.git`，但它指向的位置读不到，例如主仓库移动之后还没有修复。
+    Unclear,
+    /// 公共 Git 目录。同一仓库的所有工作树都相同。
+    Repository(PathKey),
+}
+
+impl Membership {
+    /// 能否断定目录不属于这个仓库。说不清时不下结论，由 Git 说明原因。
+    pub fn excludes(&self, common_dir: &PathKey) -> bool {
+        match self {
+            Self::None => true,
+            Self::Unclear => false,
+            Self::Repository(actual) => !common_dir.same_place(actual),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Worktree {
     pub id: WorktreeId,
@@ -170,5 +192,22 @@ impl Catalog {
 
     pub fn links_of<'a>(&'a self, id: &'a ProjectId) -> impl Iterator<Item = &'a MaterialLink> {
         self.links.iter().filter(move |item| &item.project_id == id)
+    }
+
+    /// 登记过的全部目录。
+    pub fn places(&self) -> impl Iterator<Item = &PathKey> {
+        let roots = self.roots.iter().map(|item| &item.key);
+        let projects = self.projects.iter().map(|item| &item.key);
+        let worktrees = self.worktrees.iter().map(|item| &item.key);
+        let links = self.links.iter().map(|item| &item.key);
+        roots.chain(projects).chain(worktrees).chain(links)
+    }
+
+    /// 一个项目登记过的目录。
+    pub fn places_of<'a>(&'a self, id: &'a ProjectId) -> impl Iterator<Item = &'a PathKey> {
+        let project = self.project(id).map(|item| &item.key);
+        let worktrees = self.worktrees_of(id).map(|item| &item.key);
+        let links = self.links_of(id).map(|item| &item.key);
+        project.into_iter().chain(worktrees).chain(links)
     }
 }

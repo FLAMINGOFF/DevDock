@@ -5,7 +5,7 @@ use std::path::Path;
 use super::access::{containing, require_git, verify_in_roots};
 use super::updates::Change;
 use super::{App, blocking};
-use crate::adapters::fs;
+use crate::adapters::fs::{self, discover};
 use crate::adapters::git::ListedWorktree;
 use crate::adapters::sqlite::{FoundRepository, FoundWorktree};
 use crate::domain::catalog::{Project, Root};
@@ -19,6 +19,8 @@ enum Placement {
     Inside(FoundWorktree),
     /// 在授权根内，但目录暂时不存在或读不到。
     Unverified(PathKey),
+    /// 目录已经换成别的内容，只是 Git 的登记还没有清理。
+    Replaced,
     Outside(String),
 }
 
@@ -35,6 +37,11 @@ impl App {
         generation: &Generation,
         rebind: bool,
     ) -> AppResult<ProjectId> {
+        let catalog = self.store.catalog().await?;
+        if let Some(known) = catalog.project(project) {
+            let places = catalog.places_of(project).cloned().collect();
+            self.follow_case(&known.key, places).await?;
+        }
         let project = self.store.project(project).await?;
         let owner = self.verify_repository(&project, generation, rebind).await?;
         let matched = self.match_siblings_of(&owner, generation).await;
@@ -58,9 +65,10 @@ impl App {
 
         let checked_ms = self.clock.now_ms();
         let identity = self.git().identify(&dir).await?;
+        let bare = identity.top_level.is_none();
         if let Some(top) = identity.top_level {
             let top = blocking(move || fs::locate(&top)).await?;
-            if !fs::same_place(&project.key, &top) {
+            if !project.key.same_place(&top) {
                 return Err(AppError::new(
                     ErrorCode::NotARepository,
                     "这个目录位于另一个仓库内部，请改为登记该仓库的顶层目录。",
@@ -69,37 +77,54 @@ impl App {
             }
         }
         let common = identity.common_dir;
+        let common = blocking(move || {
+            std::fs::canonicalize(&common)
+                .ok()
+                .and_then(|real| PathKey::from_canonical(&real))
+                .ok_or_else(|| AppError::new(ErrorCode::NotARepository, "找不到公共 Git 目录。"))
+        })
+        .await?;
+        let mut listed = self.git().worktrees(&dir).await?;
+        listed.retain(|item| !item.bare);
+        // 数据放在别处的仓库（`--separate-git-dir`）没有记下主工作树的位置，Git 列出的是数据目录。
+        let is_data = |item: &ListedWorktree| {
+            PathKey::from_canonical(&item.path).is_some_and(|key| common.same_place(&key))
+        };
+        let main = listed
+            .iter()
+            .position(is_data)
+            .map(|index| listed.remove(index));
+
         let mut found = FoundRepository {
-            common_dir: blocking(move || {
-                std::fs::canonicalize(&common)
-                    .ok()
-                    .and_then(|real| PathKey::from_canonical(&real))
-                    .ok_or_else(|| {
-                        AppError::new(ErrorCode::NotARepository, "找不到公共 Git 目录。")
-                    })
-            })
-            .await?,
+            common_dir: common.clone(),
             worktrees: Vec::new(),
             unverified: Vec::new(),
         };
-        let listed = self.git().worktrees(&dir).await?;
+        let mut outside = Vec::new();
+        let places = roots.clone();
         let placed = blocking(move || {
-            Ok::<_, AppError>(
-                listed
-                    .into_iter()
-                    .filter(|item| !item.bare)
-                    .map(|item| place(&roots, item))
-                    .collect::<Vec<_>>(),
-            )
+            let place = |item| place(&places, &common, item);
+            Ok::<_, AppError>(listed.into_iter().map(place).collect::<Vec<_>>())
         })
         .await?;
-        let mut outside = Vec::new();
         for item in placed {
             match item {
                 Placement::Inside(worktree) => found.worktrees.push(worktree),
                 Placement::Unverified(key) => found.unverified.push(key),
+                Placement::Replaced => {}
                 Placement::Outside(path) => outside.push(path),
             }
+        }
+        let listed_here = found.worktrees.iter().any(|tree| tree.key == project.key);
+        if let Some(main) = main.filter(|_| !bare && !listed_here)
+            && let Some(root) = containing(&roots, &project.key)
+        {
+            found.worktrees.push(FoundWorktree {
+                display_path: display_under(root, &project.key),
+                key: project.key.clone(),
+                branch: main.branch,
+                head: main.head,
+            });
         }
         let outcome = self
             .store
@@ -108,11 +133,14 @@ impl App {
             .await?;
         let mut session = self.session.lock().unwrap();
         session.outside.insert(outcome.project_id.clone(), outside);
+        session
+            .held
+            .insert(outcome.project_id.clone(), outcome.held);
         Ok(outcome.project_id)
     }
 }
 
-fn place(roots: &[Root], item: ListedWorktree) -> Placement {
+fn place(roots: &[Root], common: &PathKey, item: ListedWorktree) -> Placement {
     let written = PathKey::from_canonical(&item.path);
     // 先只比较文字。明显在工作区之外的位置不去访问磁盘。
     let maybe_inside = written
@@ -123,6 +151,7 @@ fn place(roots: &[Root], item: ListedWorktree) -> Placement {
     };
     match fs::locate(&item.path) {
         Ok(key) => match containing(roots, &key) {
+            Some(_) if discover::membership(&key).excludes(common) => Placement::Replaced,
             Some(root) => Placement::Inside(FoundWorktree {
                 display_path: display_under(root, &key),
                 key,

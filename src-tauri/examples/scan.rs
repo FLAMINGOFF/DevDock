@@ -83,6 +83,9 @@ async fn main() -> Result<(), Box<dyn Error>> {
         for path in app.worktrees_outside(&project.id) {
             println!("  工作树  范围外  {path}");
         }
+        for item in app.worktrees_held(&project.id) {
+            println!("  工作树  登记在「{}」里  {}", item.project, item.path);
+        }
         for link in app.materials(&project.id).await? {
             let state = match (link.state, &link.oid) {
                 (LinkState::Confirmed, _) => "已确认",

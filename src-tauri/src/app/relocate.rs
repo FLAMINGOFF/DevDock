@@ -158,7 +158,7 @@ impl App {
         let expected = key.clone();
         let common = blocking(move || {
             if let Some(top) = top
-                && !fs::same_place(&expected, &fs::locate(&top)?)
+                && !expected.same_place(&fs::locate(&top)?)
             {
                 return Err(AppError::new(
                     ErrorCode::NotARepository,

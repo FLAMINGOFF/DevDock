@@ -133,6 +133,11 @@ issue: AppError | null, };
 
 export type Health = { "state": "waiting" } | { "state": "passed" } | { "state": "failed", reason: string, };
 
+/**
+ * 属于这个仓库，但仍登记在另一个项目里的工作树。那个项目有自己的记录，要由用户处理。
+ */
+export type HeldWorktree = { path: string, projectId: ProjectId, project: string, };
+
 export type HitKind = "project" | "worktree" | "material" | "file";
 
 export type Issue = { 
@@ -336,7 +341,11 @@ export type ProjectView = { seq: number, project: ProjectCard, presence: Presenc
 /**
  * Git 登记了、但位于所有工作区之外的工作树。只显示位置。
  */
-outside: Array<string>, materials: Array<MaterialView>, 
+outside: Array<string>, 
+/**
+ * 属于这个仓库、但仍登记在其他项目里的工作树。
+ */
+held: Array<HeldWorktree>, materials: Array<MaterialView>, 
 /**
  * 工作树和资料引用到的提交。本地缺失的不会出现。
  */

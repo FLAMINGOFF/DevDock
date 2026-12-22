@@ -1,4 +1,4 @@
-import { type ReactNode, useEffect, useState } from 'react'
+import { type ReactNode, useState } from 'react'
 import { type ProjectPlace, type Tab, useNavigation } from '../../app/navigation'
 import { useOpen } from '../../app/notice'
 import { useProject, useWorktreeStatus } from '../../bridge/space'
@@ -24,7 +24,9 @@ import { Worktrees } from './Worktrees'
 export function ProjectPage({ place }: { place: ProjectPlace }) {
   const { go } = useNavigation()
   const view = useProject(place.projectId)
-  if (view.data) return <Project view={view.data} place={place} />
+  // 项目可能已经移除，或者并入了另一个项目。此时不再显示上次读到的内容。
+  const gone = view.error?.code === 'NOT_FOUND'
+  if (view.data && !gone) return <Project view={view.data} place={place} />
   if (!view.error) return <Loading />
   return (
     <Problem failure={view.error} retry={() => void view.refetch()}>
@@ -34,7 +36,6 @@ export function ProjectPage({ place }: { place: ProjectPlace }) {
 }
 
 function Project({ view, place }: { view: ProjectView; place: ProjectPlace }) {
-  const { openProject } = useNavigation()
   const { project, presence } = view
   const git = project.markers.includes('git')
   const allowed = git && project.gitAccess === 'allowed'
@@ -47,12 +48,6 @@ function Project({ view, place }: { view: ProjectView; place: ProjectPlace }) {
   const check = useRepositoryCheck(project.id, allowed)
   const watched = tree ? tree.presence : presence
   const unwatched = useWatch(project.id, tree?.id ?? null, watched === 'present')
-  const owner = check.data
-  useEffect(() => {
-    // 这个目录其实是另一个项目的工作树，核对后已经并入那个项目。
-    if (owner !== undefined && owner !== project.id) openProject(owner)
-  }, [owner, project.id, openProject])
-
   const refresh = () => void check.refetch()
   return (
     <>
@@ -85,7 +80,7 @@ function Project({ view, place }: { view: ProjectView; place: ProjectPlace }) {
       )}
       {allowed && (
         <Repository view={view} tree={tree} place={place} failure={check.error ?? view.issue}>
-          {check.error?.code === 'REPO_CHANGED' && <Rebind view={view} />}
+          {check.error?.code === 'REPO_CHANGED' && <Rebind view={view} onDone={refresh} />}
         </Repository>
       )}
       {!git && <Folder view={view} place={place} />}
@@ -152,10 +147,10 @@ function Header(props: {
 }
 
 /** 仓库身份变了。用户确认仍是同一个项目之后才改绑。 */
-function Rebind({ view }: { view: ProjectView }) {
+function Rebind({ view, onDone }: { view: ProjectView; onDone: () => void }) {
   const access = useGitAccess(view.project.id)
   return (
-    <Button busy={access.isPending} onClick={() => access.mutate(true)}>
+    <Button busy={access.isPending} onClick={() => access.mutate(true, { onSuccess: onDone })}>
       确认使用现在的仓库
     </Button>
   )

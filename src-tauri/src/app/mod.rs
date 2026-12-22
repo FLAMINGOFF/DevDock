@@ -54,7 +54,7 @@ pub use updates::{Change, Subscription, Update};
 use crate::adapters::clock::Clock;
 use crate::adapters::fs::discover::Limits;
 use crate::adapters::git::GitReader;
-use crate::adapters::sqlite::ProjectStore;
+use crate::adapters::sqlite::{HeldWorktree, ProjectStore};
 use crate::domain::catalog::{MaterialLink, Project, Root, Worktree};
 use crate::domain::ids::{ProjectId, RootId};
 use crate::error::{AppError, AppResult};
@@ -77,6 +77,8 @@ struct Session {
     reports: HashMap<RootId, ScanReport>,
     /// Git 登记了、但位于所有工作区之外的工作树。只提示位置，不访问。
     outside: HashMap<ProjectId, Vec<String>>,
+    /// 属于这个仓库，但仍登记在其他项目里的工作树。
+    held: HashMap<ProjectId, Vec<HeldWorktree>>,
     folders: folders::FolderIndex,
     diffs: compare::DiffCache,
 }
@@ -134,6 +136,12 @@ impl App {
     pub fn worktrees_outside(&self, project: &ProjectId) -> Vec<String> {
         let session = self.session.lock().unwrap();
         session.outside.get(project).cloned().unwrap_or_default()
+    }
+
+    /// 属于这个仓库，但仍登记在其他项目里的工作树。同样要核实过仓库之后才知道。
+    pub fn worktrees_held(&self, project: &ProjectId) -> Vec<HeldWorktree> {
+        let session = self.session.lock().unwrap();
+        session.held.get(project).cloned().unwrap_or_default()
     }
 }
 

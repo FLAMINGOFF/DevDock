@@ -113,6 +113,7 @@ export function project(change: Partial<ProjectView> = {}): ProjectView {
     presence: 'present',
     worktrees: [tree()],
     outside: [],
+    held: [],
     materials: [],
     commits: [commit('b', '修复重连')],
     entries: [],

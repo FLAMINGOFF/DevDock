@@ -1,8 +1,14 @@
 import { useNavigation } from '../../app/navigation'
 import { useOpen } from '../../app/notice'
 import { useWorktreeStatus } from '../../bridge/space'
-import type { LocalSummary, OpenTarget, ProjectView, WorktreeView } from '../../bridge/types'
-import { IconButton } from '../../components/Button'
+import type {
+  HeldWorktree,
+  LocalSummary,
+  OpenTarget,
+  ProjectView,
+  WorktreeView,
+} from '../../bridge/types'
+import { Button, IconButton } from '../../components/Button'
 import { Tag, Time } from '../../components/bits'
 import { count, shortOid } from '../../components/format'
 import { Icon } from '../../components/Icon'
@@ -14,11 +20,14 @@ interface Props {
 }
 
 export function Worktrees({ view, selected }: Props) {
-  if (view.worktrees.length === 0 && view.outside.length === 0) return null
+  if (view.worktrees.length + view.held.length + view.outside.length === 0) return null
   return (
     <section className="trees" aria-label="工作树">
       {view.worktrees.map(tree => (
         <Row key={tree.id} view={view} tree={tree} selected={tree.id === selected?.id} />
+      ))}
+      {view.held.map(item => (
+        <Held key={item.path} item={item} />
       ))}
       {view.outside.length > 0 && (
         <details className="outside">
@@ -89,6 +98,23 @@ function Row(props: { view: ProjectView; tree: WorktreeView; selected: boolean }
           />
         </>
       )}
+    </div>
+  )
+}
+
+/** 另一个项目还登记着这个目录。它有自己的任务和书签，由用户决定怎样处理。 */
+function Held({ item }: { item: HeldWorktree }) {
+  const { openProject } = useNavigation()
+  return (
+    <div className="tree held">
+      <Icon name="warning" />
+      <div className="grow">
+        <code>{item.path}</code>
+        <div className="cap">
+          也是这个仓库的工作树，但还登记在「{item.project}」里。到那里处理之后，才会归到这个项目。
+        </div>
+      </div>
+      <Button onClick={() => openProject(item.projectId)}>打开「{item.project}」</Button>
     </div>
   )
 }

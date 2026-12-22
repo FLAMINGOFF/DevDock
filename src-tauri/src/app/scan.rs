@@ -18,13 +18,13 @@ use super::updates::Change;
 use super::{App, blocking};
 use crate::adapters::fs::discover::{Discovery, FoundProject, GitMarker, Issue, Skipped, discover};
 use crate::adapters::fs::{self, Presence};
-use crate::adapters::sqlite::NewProject;
+use crate::adapters::sqlite::{NewProject, Registration};
 use crate::domain::catalog::{GitAccess, Project, Root};
 use crate::domain::ids::{ProjectId, RootId};
 use crate::domain::location::PathKey;
 use crate::domain::marker::Marker;
 use crate::domain::scan::Generation;
-use crate::error::{AppError, AppResult};
+use crate::error::{AppError, AppResult, ErrorCode};
 
 pub type ScanSink = Arc<dyn Fn(ScanEvent) + Send + Sync>;
 
@@ -244,6 +244,11 @@ impl App {
     pub async fn scan_root(&self, root: &RootId, sink: ScanSink) -> AppResult<ScanReport> {
         let root = self.store.root(root).await?;
         let running = Running::begin(self, &root.id);
+        let catalog = self.store.catalog().await?;
+        let inside = catalog.places().filter(|key| root.key.contains(key));
+        self.follow_case(&root.key, inside.cloned().collect())
+            .await?;
+        let root = self.store.root(&root.id).await?;
         let report = self.scan(&root, &running.ticket, sink).await?;
         // 文件名索引只影响搜索，建立失败时搜索会标明结果不完整。
         let _ = self.index_materials().await;
@@ -263,7 +268,6 @@ impl App {
         let mut cancelled = discovery.cancelled;
 
         let writer = self.store.scan_writer(ticket.generation.clone());
-        self.follow_case_renames(root, &main).await?;
         let rows = writer
             .apply_projects(
                 &root.id,
@@ -272,18 +276,30 @@ impl App {
                         key: item.key.clone(),
                         display_path: display_under(root, &item.key),
                         markers: item.markers.clone(),
+                        membership: item.membership(),
                     })
                     .collect(),
             )
             .await?;
 
         // 核实已许可的仓库。未许可的项目到此为止，不会运行任何 Git 命令。
-        let allowed: Vec<Project> = rows
-            .iter()
-            .flatten()
-            .filter(|project| project.git_access == GitAccess::Allowed)
-            .cloned()
-            .collect();
+        let mut allowed = Vec::new();
+        for (item, row) in main.iter().zip(rows) {
+            match row {
+                Registration::Project(project) => {
+                    allowed.extend(Some(project).filter(|it| it.git_access == GitAccess::Allowed));
+                }
+                Registration::Worktree => {}
+                Registration::Held { project } => issues.push(Issue {
+                    rel: item.rel.clone(),
+                    code: ErrorCode::RepoChanged,
+                    message: format!(
+                        "这里原来是「{project}」的工作树，现在换成了别的内容，但还有任务或书签绑定着它。\
+                         删除或改绑它们之后再扫描，这里会作为新项目列出。"
+                    ),
+                }),
+            }
+        }
         let mut verified = stream::iter(allowed)
             .map(|project| async {
                 if ticket.cancel.is_cancelled() {
@@ -445,31 +461,6 @@ impl App {
             }
         }
         Ok((main, linked))
-    }
-
-    /// 只改了大小写的目录沿用原来的项目。两种写法是否为同一目录由文件系统判断。
-    async fn follow_case_renames(&self, root: &Root, found: &[FoundProject]) -> AppResult<()> {
-        for project in self.store.projects().await? {
-            let Some(renamed) = found
-                .iter()
-                .find(|item| project.key.differs_only_by_case(&item.key))
-            else {
-                continue;
-            };
-            let old = project.key.clone();
-            let actual =
-                blocking(move || Ok::<_, AppError>(fs::locate(old.as_path()).ok())).await?;
-            if actual.as_ref() == Some(&renamed.key) {
-                self.store
-                    .rekey_project(
-                        &project.id,
-                        &renamed.key,
-                        &display_under(root, &renamed.key),
-                    )
-                    .await?;
-            }
-        }
-        Ok(())
     }
 
     /// 汇总该根已登记的内容，并逐项核对目录是否还在。

@@ -2,6 +2,7 @@
 
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useState } from 'react'
+import { useNavigation } from '../../app/navigation'
 import { type Failure, toFailure } from '../../bridge/errors'
 import { useSpace } from '../../bridge/space'
 import type { ProjectId, WorktreeId } from '../../bridge/types'
@@ -9,26 +10,30 @@ import type { ProjectId, WorktreeId } from '../../bridge/types'
 /**
  * 打开项目、窗口重新获得焦点或手动刷新时，请核心重新核对。
  *
- * 返回仓库最终归属的项目。核对到的变化经由变化通知送达，不在这里处理。
+ * 核对到的变化经由变化通知送达，不在这里处理。
  */
 export function useRepositoryCheck(projectId: ProjectId, allowed: boolean) {
   const { space, api } = useSpace()
+  const { follow } = useNavigation()
   const client = useQueryClient()
   const reread = () => client.invalidateQueries({ queryKey: [space, 'project', projectId] })
   return useQuery({
     queryKey: [space, 'check', projectId, allowed],
     queryFn: async () => {
-      if (allowed) {
-        try {
-          return await api.refreshProject(projectId)
-        } catch (cause) {
-          // 核对失败时没有通知，但目录可能已经移走，仍要重新读取。
-          void reread()
-          throw cause
-        }
+      if (!allowed) {
+        void reread()
+        return projectId
       }
-      void reread()
-      return projectId
+      try {
+        const owner = await api.refreshProject(projectId)
+        // 这个目录其实是另一个项目的工作树时，核对后已经并入那个项目。
+        follow(projectId, owner)
+        return owner
+      } catch (cause) {
+        // 核对失败时没有通知，但目录可能已经移走，仍要重新读取。
+        void reread()
+        throw cause
+      }
     },
     refetchOnWindowFocus: 'always',
     gcTime: 0,

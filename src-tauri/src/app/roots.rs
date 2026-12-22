@@ -1,5 +1,6 @@
 //! 工作区的添加与移除，以及把用户选中的目录换算成「工作区 + 相对路径」。
 
+use std::io;
 use std::path::{Component, Path};
 
 use serde::Serialize;
@@ -10,7 +11,7 @@ use super::repository::display_under;
 use super::updates::Change;
 use super::{App, blocking};
 use crate::adapters::fs;
-use crate::adapters::fs::discover::describe;
+use crate::adapters::fs::discover::{describe, membership};
 use crate::adapters::sqlite::{NewProject, Rehome};
 use crate::domain::catalog::{Catalog, Project, Root};
 use crate::domain::ids::RootId;
@@ -44,6 +45,9 @@ impl App {
     pub async fn add_root(&self, dir: &Path) -> AppResult<Root> {
         let picked = dir.to_path_buf();
         let key = blocking(move || fs::locate(&picked)).await?;
+        let known = self.store.roots().await?.into_iter().map(|root| root.key);
+        let same = known.filter(|known| known.same_place(&key)).collect();
+        self.follow_case(&key, same).await?;
         let display = dir.to_string_lossy();
         let root = self.store.add_root(&key, &display).await?;
         self.updates.publish(Change::Catalog);
@@ -94,11 +98,15 @@ impl App {
     pub async fn register_folder(&self, root: &RootId, rel: &str) -> AppResult<Project> {
         let (root, key) = self.locate_place(root, rel).await?;
         let (target, limits) = (key.clone(), self.limits.clone());
-        let markers = blocking(move || describe(&target, &limits)).await?;
+        let (markers, membership) = blocking(move || {
+            Ok::<_, io::Error>((describe(&target, &limits)?, membership(&target)))
+        })
+        .await?;
         let project = NewProject {
             display_path: display_under(&root, &key),
             key,
             markers,
+            membership,
         };
         let project = self.store.register_project(&root.id, project).await?;
         self.updates.publish(Change::Catalog);

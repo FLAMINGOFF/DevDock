@@ -14,7 +14,7 @@ use super::{App, blocking};
 use crate::adapters::fs::listing::{FolderEntry, Listing, MAX_ENTRIES, first_level};
 use crate::adapters::fs::{self, Presence};
 use crate::adapters::git::CommitInfo;
-use crate::adapters::sqlite::ProjectEdit;
+use crate::adapters::sqlite::{HeldWorktree, ProjectEdit};
 use crate::domain::catalog::{Catalog, GitAccess, MaterialLink, Project, Root};
 use crate::domain::ids::{MaterialId, ProjectId, WorktreeId};
 use crate::domain::location::PathKey;
@@ -31,6 +31,8 @@ pub struct ProjectView {
     pub worktrees: Vec<WorktreeView>,
     /// Git 登记了、但位于所有工作区之外的工作树。只显示位置。
     pub outside: Vec<String>,
+    /// 属于这个仓库、但仍登记在其他项目里的工作树。
+    pub held: Vec<HeldWorktree>,
     pub materials: Vec<MaterialView>,
     /// 工作树和资料引用到的提交。本地缺失的不会出现。
     pub commits: Vec<CommitInfo>,
@@ -116,6 +118,7 @@ impl App {
                 })
                 .collect(),
             outside: self.worktrees_outside(id),
+            held: self.worktrees_held(id),
             materials,
             commits,
             entries: places.listing.entries,

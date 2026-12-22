@@ -60,9 +60,52 @@ impl PathKey {
         Some(parts.join("/"))
     }
 
+    /// 登记的键和系统刚返回的键是不是同一个位置。Windows 与 macOS 上，用户可能只改了大小写。
+    pub fn same_place(&self, actual: &Self) -> bool {
+        self == actual
+            || (cfg!(any(windows, target_os = "macos")) && self.differs_only_by_case(actual))
+    }
+
     /// 是否只差大小写。仅用于识别「同一目录改了大小写」，不能当作相等。
-    pub fn differs_only_by_case(&self, other: &Self) -> bool {
+    fn differs_only_by_case(&self, other: &Self) -> bool {
         self != other && self.to_lowercase() == other.to_lowercase()
+    }
+
+    /// 从头开始有多少级写法完全相同。
+    pub fn shared_levels(&self, other: &Self) -> usize {
+        let levels = self
+            .as_path()
+            .components()
+            .zip(other.as_path().components());
+        levels.take_while(|(one, two)| one == two).count()
+    }
+
+    /// `old` 改了大小写，现在写作 `new`。返回本键现在的写法：和 `old` 共有的各级随之改变，其余
+    /// 不变。
+    pub fn recased(&self, old: &Self, new: &Self) -> Self {
+        let shared = self.shared_levels(old);
+        let renamed = new.as_path().components().take(shared);
+        let path: PathBuf = renamed
+            .chain(self.as_path().components().skip(shared))
+            .collect();
+        Self(path.to_string_lossy().into_owned())
+    }
+
+    /// 本键原来是 `old`，当时显示为 `shown`。返回现在的显示写法。
+    ///
+    /// 显示的路径可能经过链接，开头和键不同，所以从末尾起逐级对照，只改和 `old` 相同的部分。
+    pub fn shown_like(&self, shown: &str, old: &Self) -> String {
+        let mut parts: Vec<_> = Path::new(shown).components().collect();
+        let levels = old.as_path().components().rev();
+        let levels = levels.zip(self.as_path().components().rev());
+        for (part, (old, new)) in parts.iter_mut().rev().zip(levels) {
+            if *part != old {
+                break;
+            }
+            *part = new;
+        }
+        let path: PathBuf = parts.iter().collect();
+        path.to_string_lossy().into_owned()
     }
 
     /// 只供宽松比较，结果不能入库。
@@ -114,5 +157,39 @@ mod tests {
             Some("文档/a b".to_owned())
         );
         assert_eq!(root.child("x").parent(), Some(root));
+    }
+
+    #[test]
+    fn a_change_of_case_reaches_parents_siblings_and_contents() {
+        let base = PathKey::from_canonical(&std::env::temp_dir()).unwrap();
+        let (old, new) = (
+            base.child("Work").child("App"),
+            base.child("work").child("app"),
+        );
+        assert!(old.differs_only_by_case(&new));
+        for (before, after) in [
+            (old.clone(), new.clone()),
+            (old.child(".git"), new.child(".git")),
+            (base.child("Work"), base.child("work")),
+            (
+                base.child("Work").child("App-b"),
+                base.child("work").child("App-b"),
+            ),
+            // 同时存在的另一个目录，只有上级改了写法。
+            (
+                base.child("Work").child("APP"),
+                base.child("work").child("APP"),
+            ),
+            (base.child("Works"), base.child("Works")),
+        ] {
+            assert_eq!(before.recased(&old, &new), after);
+        }
+        // 经过链接选中的工作区，显示的开头和真实位置不同。
+        let link = base.child("link");
+        assert_eq!(
+            new.shown_like(link.child("App").as_str(), &old),
+            link.child("app").as_str()
+        );
+        assert_eq!(new.shown_like(old.as_str(), &old), new.as_str());
     }
 }

@@ -80,7 +80,9 @@ fn relocate_project(tx: &Transaction<'_>, id: &ProjectId, to: &Relocation) -> St
         )
         .optional()?;
     if let Some(other) = other.map(ProjectId::from) {
-        absorb(tx, &other, id, main.as_ref(), &to.key)?;
+        let kept = main.as_ref().map(|main| (main, &to.key));
+        absorb_repository(tx, &other, id, kept)?;
+        absorb_card(tx, &other, id, main.as_ref())?;
     }
     tx.execute(
         "UPDATE projects SET root_id = ?2, path_key = ?3, display_path = ?4 WHERE id = ?1",
@@ -106,14 +108,17 @@ fn relocate_project(tx: &Transaction<'_>, id: &ProjectId, to: &Relocation) -> St
     Ok(())
 }
 
-/// 把 `other` 的全部用户数据并入 `into`。`main` 是 `into` 的主工作树。
-fn absorb(
+/// 把 `other` 的工作树和资料关联并入 `into`。仓库登记以 `into` 的为准，它没有时沿用 `other` 的。
+///
+/// `kept` 是 `into` 的主工作树和它的新位置。`other` 在同一位置的工作树并到它上面，其余的保留
+/// 原来的编号。
+pub(super) fn absorb_repository(
     tx: &Transaction<'_>,
     other: &ProjectId,
     into: &ProjectId,
-    main: Option<&WorktreeId>,
-    key: &PathKey,
+    kept: Option<(&WorktreeId, &PathKey)>,
 ) -> StoreResult<()> {
+    tx.pragma_update(None, "defer_foreign_keys", true)?;
     let (from, to) = (other.as_str(), into.as_str());
     let has_repository: bool = tx.query_row(
         "SELECT EXISTS (SELECT 1 FROM repositories WHERE project_id = ?1)",
@@ -121,9 +126,8 @@ fn absorb(
         |row| row.get(0),
     )?;
     for tree in worktrees(tx, other)? {
-        match main {
-            // 两边登记的是同一个主工作树，保留原来的编号。
-            Some(main) if &tree.key == key => {
+        match kept {
+            Some((main, key)) if &tree.key == key => {
                 for table in ["tasks", "runs", "bookmarks"] {
                     tx.execute(
                         &format!("UPDATE {table} SET worktree_id = ?2 WHERE worktree_id = ?1"),
@@ -168,7 +172,7 @@ fn absorb(
         "UPDATE material_links SET project_id = ?2 WHERE project_id = ?1",
         [from, to],
     )?;
-    absorb_card(tx, other, into, main)
+    Ok(())
 }
 
 fn relocate_material(

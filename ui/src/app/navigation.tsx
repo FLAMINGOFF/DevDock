@@ -43,6 +43,8 @@ export interface Navigation {
   go: (view: View) => void
   /** 用户主动打开项目，会记为最近使用。省略的选择沿用上次离开时的。 */
   openProject: (projectId: ProjectId, choice?: Partial<ProjectPlace>) => void
+  /** 项目并入另一个之后，如果还停在它那一页就转过去。 */
+  follow: (from: ProjectId, to: ProjectId) => void
   /** 改变当前项目页里的选择。 */
   choose: (choice: Partial<ProjectPlace>) => void
 }
@@ -58,24 +60,30 @@ export function useNavigation(): Navigation {
 export function useNavigationState(): Navigation {
   const { api } = useSpace()
   const [view, setView] = useState<View>({ page: 'home' })
+  const current = useRef(view)
   const places = useRef(new Map<ProjectId, ProjectPlace>())
   useEffect(() => {
+    current.current = view
     if (view.page === 'project') places.current.set(view.projectId, view)
   }, [view])
 
-  const actions = useMemo(
-    () => ({
+  const actions = useMemo(() => {
+    const openProject = (projectId: ProjectId, choice?: Partial<ProjectPlace>) => {
+      // 记录失败只影响排序，不必打断用户。
+      api.openProject(projectId).catch(() => {})
+      setView({ ...(places.current.get(projectId) ?? blank(projectId)), ...choice })
+    }
+    return {
       go: setView,
-      openProject: (projectId: ProjectId, choice?: Partial<ProjectPlace>) => {
-        // 记录失败只影响排序，不必打断用户。
-        api.openProject(projectId).catch(() => {})
-        setView({ ...(places.current.get(projectId) ?? blank(projectId)), ...choice })
+      openProject,
+      follow: (from: ProjectId, to: ProjectId) => {
+        const { current: view } = current
+        if (from !== to && view.page === 'project' && view.projectId === from) openProject(to)
       },
       choose: (choice: Partial<ProjectPlace>) =>
         setView(view => (view.page === 'project' ? { ...view, ...choice } : view)),
-    }),
-    [api],
-  )
+    }
+  }, [api])
   return useMemo(() => ({ view, ...actions }), [view, actions])
 }
 

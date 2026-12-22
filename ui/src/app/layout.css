@@ -324,6 +324,11 @@ main > header {
   border-radius: 9px;
 }
 
+.held {
+  gap: 11px;
+  padding: 9px 11px;
+}
+
 .tree:has([aria-pressed="true"]) {
   border-color: var(--action);
   background: var(--soft);

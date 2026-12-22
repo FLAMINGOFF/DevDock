@@ -71,19 +71,14 @@ pub fn locate(dir: &Path) -> Result<PathKey, FsError> {
 /// 使用已登记的目录前重新核实：它仍然存在、没有被换成链接，并且还在授权根内。
 pub fn verify(root: &PathKey, stored: &PathKey) -> Result<PathBuf, FsError> {
     let actual = locate(stored.as_path())?;
-    if !root.contains(&actual) {
+    // 登记的写法和实际位置可能只差大小写，所以范围用登记的写法判断，再确认两者是同一个位置。
+    if !root.contains(stored) {
         return Err(FsError::OutOfScope(stored.as_path().to_path_buf()));
     }
-    if !same_place(stored, &actual) {
+    if !stored.same_place(&actual) {
         return Err(FsError::Replaced(stored.as_path().to_path_buf()));
     }
     Ok(actual.as_path().to_path_buf())
-}
-
-/// 比较登记的键和系统刚返回的规范键。Windows 与 macOS 上，用户可能只改了目录名的大小写。
-pub fn same_place(stored: &PathKey, actual: &PathKey) -> bool {
-    stored == actual
-        || (cfg!(any(windows, target_os = "macos")) && stored.differs_only_by_case(actual))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]

@@ -1,4 +1,5 @@
 import { useMutation } from '@tanstack/react-query'
+import { useNavigation } from '../../app/navigation'
 import { useSpace } from '../../bridge/space'
 import type { ProjectCard, ProjectId } from '../../bridge/types'
 import { Button } from '../../components/Button'
@@ -6,7 +7,11 @@ import { Problem } from '../../components/Problem'
 
 export function useGitAccess(projectId: ProjectId) {
   const { api } = useSpace()
-  return useMutation({ mutationFn: (allowed: boolean) => api.setGitAccess(projectId, allowed) })
+  const { follow } = useNavigation()
+  return useMutation({
+    mutationFn: (allowed: boolean) => api.setGitAccess(projectId, allowed),
+    onSuccess: outcome => follow(projectId, outcome.projectId),
+  })
 }
 
 /** 逐个项目征求许可。得到许可之前不会在这个目录运行任何 Git 命令。 */

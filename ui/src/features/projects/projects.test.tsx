@@ -273,3 +273,65 @@ test('核对后发现目录属于另一个仓库时，转到那个项目', async
   await user.click(within(rail).getByRole('button', { name: 'Harbor-hotfix' }))
   expect(await screen.findByRole('heading', { name: 'Harbor', level: 1 })).toBeVisible()
 })
+
+test('仓库换过之后，确认才改绑，之后不再提示', async () => {
+  const desk = new Desk()
+  let bound = false
+  desk.on('refresh_project', ({ projectId }) => {
+    if (!bound) throw failure('REPO_CHANGED', '这个目录对应的仓库和之前登记的不同。')
+    return projectId
+  })
+  desk.on('set_git_access', ({ projectId }) => {
+    bound = true
+    return { projectId, issue: null }
+  })
+  const user = await open(desk, 'Harbor')
+  expect(await screen.findByRole('alert')).toHaveTextContent('仓库和之前登记的不同')
+  expect(desk.got('set_git_access')).toEqual([])
+  await user.click(screen.getByRole('button', { name: '确认使用现在的仓库' }))
+  await waitFor(() => expect(screen.queryByRole('alert')).toBeNull())
+})
+
+test('工作树还登记在别的项目里时说明在哪里，确认合并后转到这个仓库的项目', async () => {
+  const other = card({ id: 'clone', name: '旧克隆' })
+  const desk = new Desk({ overview: overview({ projects: [card(), other] }) })
+  let merged = false
+  desk.on('get_project', ({ projectId }) => {
+    if (projectId !== 'clone') {
+      const held = { path: 'D:\\work\\旧克隆', projectId: 'clone', project: '旧克隆' }
+      return project({ held: merged ? [] : [held] })
+    }
+    if (merged) throw failure('NOT_FOUND', '找不到这个项目。')
+    return project({ project: other, worktrees: [tree({ id: 'clone-tree' })] })
+  })
+  desk.on('refresh_project', ({ projectId }) => {
+    if (projectId === 'clone') throw failure('REPO_CHANGED', '仓库和之前登记的不同。')
+    return projectId
+  })
+  desk.on('set_git_access', () => {
+    merged = true
+    desk.overview = overview()
+    return { projectId: 'harbor', issue: null }
+  })
+  const user = await open(desk, 'Harbor')
+  expect(await screen.findByText(/还登记在「旧克隆」里/)).toBeVisible()
+  await user.click(screen.getByRole('button', { name: '打开「旧克隆」' }))
+  expect(await screen.findByRole('heading', { name: '旧克隆', level: 1 })).toBeVisible()
+  await user.click(await screen.findByRole('button', { name: '确认使用现在的仓库' }))
+  expect(await screen.findByRole('heading', { name: 'Harbor', level: 1 })).toBeVisible()
+  await desk.tell({ kind: 'project', projectId: 'harbor' })
+  await waitFor(() => expect(screen.queryByText(/还登记在/)).toBeNull())
+})
+
+test('项目不在了就不再显示上次的内容', async () => {
+  const desk = new Desk()
+  const user = await open(desk, 'Harbor')
+  desk.on('get_project', () => {
+    throw failure('NOT_FOUND', '找不到这个项目。')
+  })
+  await desk.tell({ kind: 'project', projectId: 'harbor' })
+  expect(await screen.findByRole('alert')).toHaveTextContent('找不到这个项目。')
+  expect(screen.queryByRole('heading', { level: 1 })).toBeNull()
+  await user.click(screen.getByRole('button', { name: '回到首页' }))
+  expect(await screen.findByText('还没有打开过')).toBeVisible()
+})

@@ -2,7 +2,7 @@
 //!
 //! 只读目录项名称和 `.git` 文件的首行，不运行 Git，不进入 `.git`，也不跟随任何链接。
 
-use std::fs::{self, DirEntry};
+use std::fs::{self, DirEntry, FileType};
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -11,6 +11,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use serde::Serialize;
 use ts_rs::TS;
 
+use crate::domain::catalog::Membership;
 use crate::domain::location::PathKey;
 use crate::domain::marker::Marker;
 use crate::error::ErrorCode;
@@ -44,12 +45,32 @@ pub enum GitMarker {
     Elsewhere { git_dir: Option<PathKey> },
 }
 
+impl GitMarker {
+    fn membership(&self, dir: &PathKey) -> Membership {
+        match self {
+            Self::Directory => Membership::Repository(dir.child(".git")),
+            Self::Linked { common } => Membership::Repository(common.clone()),
+            Self::Elsewhere {
+                git_dir: Some(git_dir),
+            } => Membership::Repository(git_dir.clone()),
+            Self::Elsewhere { git_dir: None } => Membership::Unclear,
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct FoundProject {
     pub key: PathKey,
     pub rel: String,
     pub markers: Vec<Marker>,
     pub git: Option<GitMarker>,
+}
+
+impl FoundProject {
+    pub fn membership(&self) -> Membership {
+        let git = self.git.as_ref();
+        git.map_or(Membership::None, |git| git.membership(&self.key))
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -230,6 +251,17 @@ fn absorb(
     }));
 }
 
+/// 目录现在属于哪个仓库。同一个位置可能先后放过不同的仓库，读取之前先用它核对。
+pub fn membership(dir: &PathKey) -> Membership {
+    let kind = fs::symlink_metadata(dir.as_path().join(".git")).map(|meta| meta.file_type());
+    match kind.and_then(|kind| git_entry(dir.as_path(), kind)) {
+        Ok(Some(GitEntry::Marker(marker))) => marker.membership(dir),
+        Ok(Some(GitEntry::Submodule) | None) => Membership::None,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Membership::None,
+        Err(_) => Membership::Unclear,
+    }
+}
+
 /// 手工登记目录时的技术栈说明。没有项目标记时，退而参考网页和文档文件。
 pub fn describe(dir: &PathKey, limits: &Limits) -> io::Result<Vec<Marker>> {
     let listing = list(dir.as_path(), limits.entries_per_dir)?;
@@ -296,7 +328,7 @@ fn list(dir: &Path, max_entries: usize) -> io::Result<Listing> {
             continue;
         };
         if name == ".git" {
-            listing.git = git_entry(dir, &entry)?;
+            listing.git = git_entry(dir, entry.file_type()?)?;
             continue;
         }
         let kind = entry.file_type()?;
@@ -318,8 +350,8 @@ fn list(dir: &Path, max_entries: usize) -> io::Result<Listing> {
     Ok(listing)
 }
 
-fn git_entry(dir: &Path, entry: &DirEntry) -> io::Result<Option<GitEntry>> {
-    let kind = entry.file_type()?;
+/// 读取 `dir` 里的 `.git`，`kind` 是它的类型。
+fn git_entry(dir: &Path, kind: FileType) -> io::Result<Option<GitEntry>> {
     if kind.is_dir() {
         return Ok(Some(GitEntry::Marker(GitMarker::Directory)));
     }
@@ -330,7 +362,7 @@ fn git_entry(dir: &Path, entry: &DirEntry) -> io::Result<Option<GitEntry>> {
     }
     let mut text = String::new();
     // 内容不是合法文本时按普通文件处理，不当作仓库。
-    if fs::File::open(entry.path())?
+    if fs::File::open(dir.join(".git"))?
         .take(4096)
         .read_to_string(&mut text)
         .is_err()
