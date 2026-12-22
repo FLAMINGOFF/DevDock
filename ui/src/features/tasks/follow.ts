@@ -23,10 +23,12 @@ export interface Output {
   open: LogLine[]
   /** 开头不再保留的行数。 */
   dropped: number
+  /** 运行已经结束，并且全部读完。 */
+  finished: boolean
   failure: Failure | null
 }
 
-export const EMPTY: Output = { rows: [], open: [], dropped: 0, failure: null }
+export const EMPTY: Output = { rows: [], open: [], dropped: 0, finished: false, failure: null }
 
 /** 接上新的一批，只保留最近的内容。 */
 export function append(before: Output, log: LogBatch): Output {
@@ -47,7 +49,7 @@ export function append(before: Output, log: LogBatch): Output {
     dropped += 'missed' in row ? row.missed : 1
     chars -= size(row)
   }
-  return { rows: rows.slice(start), open: log.open, dropped, failure: null }
+  return { ...before, rows: rows.slice(start), open: log.open, dropped, failure: null }
 }
 
 function size(row: Row): number {
@@ -76,11 +78,12 @@ export function useOutput(runId: RunId | null): Output {
         const displayed = new Promise<void>(resolve => {
           shown.current = resolve
         })
-        setOutput(before => append(before, log))
+        const finished = run.end !== null && !log.more
+        setOutput(before => ({ ...append(before, log), finished }))
         await displayed
         after = log.last
         seen = version
-        if (run.end && !log.more) return
+        if (finished) return
       }
     }
     follow().catch(cause => {

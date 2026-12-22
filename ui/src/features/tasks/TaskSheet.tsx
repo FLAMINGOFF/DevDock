@@ -3,15 +3,15 @@ import { type ReactNode, useState } from 'react'
 import { useNavigation } from '../../app/navigation'
 import { useNotice } from '../../app/notice'
 import { useSpace } from '../../bridge/space'
-import type { PortSignal, Ready, RunSummary, RunView, TaskView } from '../../bridge/types'
+import type { PortSignal, RunId, RunSummary, RunView, TaskView } from '../../bridge/types'
 import { Button, IconButton } from '../../components/Button'
 import { Tag, Time, type Tone } from '../../components/bits'
 import { Dialog } from '../../components/Dialog'
-import { count, duration } from '../../components/format'
+import { count } from '../../components/format'
 import { Icon } from '../../components/Icon'
 import { Problem } from '../../components/Problem'
 import { useOutput } from './follow'
-import { endReason, endState, KINDS, runState } from './labels'
+import { elapsed, endReason, endState, KINDS, runState } from './labels'
 import { RunDialog } from './RunDialog'
 import { RunLog } from './RunLog'
 
@@ -23,11 +23,12 @@ interface Props {
 
 /** 一个任务：命令、当前状态、输出和最近的运行。 */
 export function TaskSheet({ task, onEdit, onCopy }: Props) {
-  const { run } = task
+  const { run, spec } = task
   const output = useOutput(run?.id ?? null)
   const [dialog, setDialog] = useState<'run' | 'delete' | null>(null)
-  const active = run !== null && run.phase !== 'ended'
-  const service = task.spec.kind === 'service'
+  // 运行期间显示的都是启动时的内容，任务可能已经改过。
+  const active = run && run.phase !== 'ended' ? run : null
+  const kind = active?.kind ?? spec.kind
   return (
     <section className="sheet" aria-label={task.name}>
       <div className="line">
@@ -38,30 +39,30 @@ export function TaskSheet({ task, onEdit, onCopy }: Props) {
           <IconButton
             label="删除任务"
             icon="trash"
-            disabled={active}
+            disabled={active !== null}
             onClick={() => setDialog('delete')}
           />
         </div>
       </div>
-      <pre className="command">{active ? run.command : task.command}</pre>
+      <pre className="command">{(active ?? task).command}</pre>
       <p className="cap facts">
-        <span>{KINDS[task.spec.kind]}</span>
-        <code>{task.directory}</code>
+        <span>{KINDS[kind]}</span>
+        <code>{(active ?? task).directory}</code>
       </p>
       {active ? (
-        <Running run={run} ready={task.spec.ready ?? null} />
+        <Running run={active} changed={active.revision !== task.revision} />
       ) : (
         <>
           <LastResult task={task} />
           <div className="bar">
             <Button kind="primary" icon="play" onClick={() => setDialog('run')}>
-              {service ? '启动…' : '运行…'}
+              {spec.kind === 'service' ? '启动…' : '运行…'}
             </Button>
           </div>
         </>
       )}
       {run && <RunLog key={run.id} output={output} live={!run.end} />}
-      <History runs={task.history} kind={task.spec.kind} />
+      <History runs={task.history} shown={run?.id ?? null} />
       {dialog === 'run' && (
         <RunDialog
           task={task}
@@ -84,8 +85,12 @@ const LISTENING: Record<PortSignal, { label: string; tone?: Tone }> = {
   unknown: { label: '归属未知', tone: 'warn' },
 }
 
-/** 进程、端口和就绪分开显示，其中一项正常不代表其他两项也正常。 */
-function Running({ run, ready }: { run: RunView; ready: Ready | null }) {
+/**
+ * 进程、端口和就绪分开显示，其中一项正常不代表其他两项也正常。
+ *
+ * 检查的地址取自这次运行，不取任务现在的设置，结论才不会标在没有检查过的地址上。
+ */
+function Running({ run, changed }: { run: RunView; changed: boolean }) {
   const { api } = useSpace()
   const { warn } = useNotice()
   const stop = useMutation({ mutationFn: (force: boolean) => api.stopRun(run.id, force) })
@@ -94,6 +99,11 @@ function Running({ run, ready }: { run: RunView; ready: Ready | null }) {
   const failure = stop.error?.code === 'RUN_FINISHED' ? null : stop.error
   return (
     <>
+      {changed && (
+        <p className="note">
+          任务在启动之后改过。正在运行的仍是第 {run.revision} 版，新的内容下次启动时生效。
+        </p>
+      )}
       <ul className="signals">
         <Signal name="进程">
           <Tag tone={tone}>{label}</Tag>
@@ -107,8 +117,8 @@ function Running({ run, ready }: { run: RunView; ready: Ready | null }) {
             <Tag tone={LISTENING[run.listening].tone}>{LISTENING[run.listening].label}</Tag>
           </Signal>
         )}
-        {ready && run.health && (
-          <Signal name={`GET ${ready.path}`}>
+        {run.ready && run.health && (
+          <Signal name={`GET ${run.ready.path}`}>
             {run.health.state === 'passed' && <Tag tone="yes">符合</Tag>}
             {run.health.state === 'waiting' && <Tag>正在等待</Tag>}
             {run.health.state === 'failed' && (
@@ -161,29 +171,38 @@ function Signal({ name, children }: { name: string; children: ReactNode }) {
   )
 }
 
+/** 最近一次的结论。下面显示的输出总是属于它，没有输出时要说明。 */
 function LastResult({ task }: { task: TaskView }) {
-  const last = task.history[0]
+  const [last, ...earlier] = task.history
   if (!last?.end) return null
-  const { label, tone } = endState(task.spec.kind, last.end)
+  const { label, tone } = endState(last.end)
   const reason = endReason(last.end)
+  const time = elapsed(last)
   const leftovers = task.run?.id === last.id ? task.run.leftovers : []
   return (
     <div className="stack-tight">
       <p className="facts">
         <Tag tone={tone}>{label}</Tag>
         {reason && <span>{reason}</span>}
-        <span className="cap">用时 {duration(last.end.endedMs - last.startedMs)}</span>
+        {time && <span className="cap">用时 {time}</span>}
       </p>
       {leftovers.length > 0 && (
         <p className="cap">
           主程序退出后，它启动的 {leftovers.join('、')} 还在运行，已经一并结束。
         </p>
       )}
+      {!task.run && (
+        <p className="cap">
+          {last.end.error === 'LAUNCH_FAILED' ? '这一次没有输出。' : '这一次的输出已经不再保留。'}
+          {earlier.some(run => run.hasOutput) && '更早一次的输出在下面的运行记录里。'}
+        </p>
+      )}
     </div>
   )
 }
 
-function History({ runs, kind }: { runs: RunSummary[]; kind: TaskView['spec']['kind'] }) {
+/** `shown` 是上面正在显示输出的那一次。 */
+function History({ runs, shown }: { runs: RunSummary[]; shown: RunId | null }) {
   if (runs.length === 0) return null
   return (
     <details>
@@ -192,25 +211,41 @@ function History({ runs, kind }: { runs: RunSummary[]; kind: TaskView['spec']['k
         最近 {count(runs.length)} 次运行
       </summary>
       <ul className="rows">
-        {runs.map(run => {
-          const { label, tone } = endState(kind, run.end)
-          const reason = run.end && endReason(run.end)
-          return (
-            <li key={run.id} className="row wrap">
-              <span className="grow facts">
-                <Tag tone={tone}>{label}</Tag>
-                {reason && <span>{reason}</span>}
-              </span>
-              <span className="cap facts">
-                {run.end && <span>用时 {duration(run.end.endedMs - run.startedMs)}</span>}
-                <span>第 {run.taskRevision} 版</span>
-                <Time ms={run.startedMs} />
-              </span>
-            </li>
-          )
-        })}
+        {runs.map(run => (
+          <PastRun key={run.id} run={run} hasOutput={run.hasOutput && run.id !== shown} />
+        ))}
       </ul>
     </details>
+  )
+}
+
+function PastRun({ run, hasOutput }: { run: RunSummary; hasOutput: boolean }) {
+  const [opened, setOpened] = useState(false)
+  const reading = opened && hasOutput
+  const output = useOutput(reading ? run.id : null)
+  const { label, tone } = endState(run.end)
+  const reason = run.end && endReason(run.end)
+  const time = elapsed(run)
+  return (
+    <li>
+      <div className="row wrap">
+        <span className="grow facts">
+          <Tag tone={tone}>{label}</Tag>
+          {reason && <span>{reason}</span>}
+        </span>
+        <span className="cap facts">
+          {time && <span>用时 {time}</span>}
+          <span>第 {run.taskRevision} 版</span>
+          <Time ms={run.startedMs} />
+        </span>
+        {hasOutput && (
+          <Button aria-expanded={opened} onClick={() => setOpened(!opened)}>
+            {opened ? '收起输出' : '查看输出'}
+          </Button>
+        )}
+      </div>
+      {reading && <RunLog output={output} live={false} />}
+    </li>
   )
 }
 

@@ -130,6 +130,8 @@ pub struct RunView {
     pub started_ms: i64,
     pub phase: Phase,
     pub port: Option<u16>,
+    /// 启动时的就绪检查。任务之后改过，也仍然按它检查。
+    pub ready: Option<Ready>,
     /// 端口由谁监听。任务不使用端口时为空。
     pub listening: Option<PortSignal>,
     /// 就绪检查的结论。没有设置检查时为空。
@@ -167,6 +169,7 @@ pub(super) struct LiveRun {
     kind: TaskKind,
     command: String,
     port: Option<u16>,
+    ready: Option<Ready>,
     tree: Arc<dyn ProcessTree>,
     state: Mutex<State>,
     log: Mutex<LogBuffer>,
@@ -228,6 +231,7 @@ impl LiveRun {
                 _ => Phase::Running,
             },
             port: self.port,
+            ready: self.ready.clone(),
             listening: claim.map(|claim| claim.signal),
             health: state.health.clone(),
             url: claim
@@ -421,6 +425,7 @@ impl App {
             kind: spec.kind,
             command: spec.command_line(port),
             port,
+            ready: spec.ready.clone(),
             tree: launched.tree,
             state: Mutex::new(State {
                 claim: port.map(|_| PortClaim::of(&[], &[])),
@@ -440,11 +445,11 @@ impl App {
         std::thread::spawn(move || {
             let _ = reply.send(tree.wait().ok().flatten());
         });
-        let (app, live, ready) = (Arc::clone(self), Arc::clone(&run), spec.ready.clone());
+        let (app, live) = (Arc::clone(self), Arc::clone(&run));
         tokio::spawn(async move {
             let code = tokio::select! {
                 code = exited => code.ok().flatten(),
-                () = app.keep_checking(&live, ready.as_ref()) => unreachable!("检查不会自己结束"),
+                () = app.keep_checking(&live) => unreachable!("检查不会自己结束"),
             };
             app.wrap_up(&live, code, readers).await;
         });
@@ -452,15 +457,15 @@ impl App {
     }
 
     /// 反复核对端口归属和健康状态，直到被取消。
-    async fn keep_checking(&self, run: &LiveRun, ready: Option<&Ready>) {
+    async fn keep_checking(&self, run: &LiveRun) {
         let Some(port) = run.port else {
             return std::future::pending().await;
         };
         let started = Instant::now();
-        let mut readiness = ready.map(Readiness::new);
+        let mut readiness = run.ready.as_ref().map(Readiness::new);
         loop {
             let claim = self.port_claim(run, port).await;
-            if let (Some(rule), Some(readiness)) = (ready, &mut readiness) {
+            if let (Some(rule), Some(readiness)) = (&run.ready, &mut readiness) {
                 let result = check_health(&claim, port, rule).await;
                 readiness.observe(started.elapsed(), result);
             }

@@ -1,6 +1,14 @@
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { expect, test } from 'vitest'
-import type { LogBatch, LogLine, RunFrame, RunView, TaskView } from '../../bridge/types'
+import type {
+  LogBatch,
+  LogLine,
+  RunEnd,
+  RunFrame,
+  RunSummary,
+  RunView,
+  TaskView,
+} from '../../bridge/types'
 import { Desk, failure } from '../../test/desk'
 import { card, NOW, overview, preview, project, run, task, tree } from '../../test/fixtures'
 
@@ -26,6 +34,20 @@ async function open(desk: Desk) {
 async function running(desk: Desk, view: RunView | null, change: Partial<TaskView> = {}) {
   desk.board = { ...desk.board, tasks: [task({ run: view, ...change })] }
   await desk.tell({ kind: 'tasks', projectId: 'harbor' })
+}
+
+/** 已经结束的一次运行。 */
+function past(change: Partial<RunSummary> = {}, end: Partial<RunEnd> = {}): RunSummary {
+  return {
+    id: 'run',
+    taskName: '启动演示',
+    taskRevision: 1,
+    directory: 'D:\\work\\Harbor',
+    startedMs: NOW,
+    end: { endedMs: NOW + 65_000, outcome: 'succeeded', exitCode: 0, error: null, ...end },
+    hasOutput: true,
+    ...change,
+  }
 }
 
 function log(change: Partial<LogBatch> = {}): LogBatch {
@@ -268,18 +290,16 @@ test('结束后保留输出，说明原因和一并结束的程序', async () =>
   const next = feed(desk)
   const user = await open(desk)
   await screen.findByRole('button', { name: '停止' })
-  const end = { endedMs: NOW + 65_000, outcome: 'failed', exitCode: 2, error: null } as const
-  const last = run({ phase: 'ended', listening: null, health: null, end, leftovers: ['node.exe'] })
+  const summary = past({}, { outcome: 'failed', exitCode: 2 })
+  const last = run({
+    phase: 'ended',
+    listening: null,
+    health: null,
+    end: summary.end,
+    leftovers: ['node.exe'],
+  })
   const line = { seq: 1, stream: 'stderr' as const, text: '端口打不开', cut: false }
   await next(last, log({ lines: [line], last: 1 }))
-  const summary = {
-    id: 'run',
-    taskName: '启动演示',
-    taskRevision: 1,
-    directory: 'D:\\work\\Harbor',
-    startedMs: NOW,
-    end,
-  }
   await running(desk, last, { history: [summary] })
   expect(await screen.findByText('退出码 2', { selector: 'p > span' })).toBeVisible()
   expect(screen.getByText('用时 1 分 5 秒', { selector: 'p > span' })).toBeVisible()
@@ -289,6 +309,80 @@ test('结束后保留输出，说明原因和一并结束的程序', async () =>
   expect(desk.got('watch_run')).toHaveLength(1)
   await user.click(screen.getByText('最近 1 次运行'))
   expect(screen.getByText('第 1 版')).toBeVisible()
+})
+
+test('运行期间显示的是启动时的命令、目录和检查，停下来之后才是任务现在的', async () => {
+  const old = task()
+  const now = {
+    revision: 2,
+    worktreeId: 'hotfix',
+    directory: 'D:\\work\\Harbor-hotfix',
+    command: '.\\bin\\harbor.exe serve',
+    spec: { ...old.spec, v: 1, kind: 'once', port: null, ready: null, args: ['serve'] },
+  } as Partial<TaskView>
+  const desk = withTasks(old)
+  await open(desk)
+  const sheet = await screen.findByRole('region', { name: '启动演示' })
+  const active = run({ phase: 'ready', listening: 'owned', health: { state: 'passed' } })
+  await running(desk, active, now)
+  expect(await within(sheet).findByText(/正在运行的仍是第 1 版/)).toBeVisible()
+  expect(within(sheet).getByText('GET /health')).toBeVisible()
+  expect(within(sheet).getByText('符合')).toBeVisible()
+  expect(within(sheet).getByText('常驻服务')).toBeVisible()
+  expect(within(sheet).getByText(`${PROGRAM}:8080`)).toBeVisible()
+  expect(within(sheet).getByText('D:\\work\\Harbor')).toBeVisible()
+  expect(within(sheet).queryByText('.\\bin\\harbor.exe serve')).toBeNull()
+
+  const summary = past({}, { outcome: 'stopped', exitCode: null })
+  await running(desk, run({ phase: 'ended', end: summary.end }), { ...now, history: [summary] })
+  expect(await within(sheet).findByText('.\\bin\\harbor.exe serve')).toBeVisible()
+  expect(within(sheet).getByText('一次性任务')).toBeVisible()
+  expect(within(sheet).getByText('D:\\work\\Harbor-hotfix')).toBeVisible()
+  expect(within(sheet).queryByText(/正在运行的仍是/)).toBeNull()
+  expect(within(sheet).getByRole('button', { name: '运行…' })).toBeVisible()
+})
+
+test('没有启动起来的这一次不会配上以前的输出，以前的在历史里看', async () => {
+  const before = past({ id: 'before' })
+  const lost = past({ id: 'lost', hasOutput: false })
+  const failed = past(
+    { id: 'failed', taskRevision: 2, hasOutput: false },
+    { endedMs: NOW, outcome: 'failed', exitCode: null, error: 'LAUNCH_FAILED' },
+  )
+  const desk = withTasks(task({ revision: 2, history: [failed, before, lost] }))
+  desk.on('watch_run', ({ runId }) => ({
+    run: run({ id: runId, phase: 'ended', end: before.end }),
+    log: log({ lines: lines(1, 1), last: 1 }),
+    version: 1,
+  }))
+  const user = await open(desk)
+  const sheet = within(await screen.findByRole('region', { name: '启动演示' }))
+  expect(sheet.getByText('系统没有启动这个程序', { selector: 'p > span' })).toBeVisible()
+  expect(sheet.getByText('这一次没有输出。更早一次的输出在下面的运行记录里。')).toBeVisible()
+  expect(sheet.queryByRole('log')).toBeNull()
+  expect(desk.got('watch_run')).toEqual([])
+  // 没有运行过，也就没有用时。
+  expect(sheet.queryByText(/^用时/, { selector: 'p > span' })).toBeNull()
+
+  await user.click(sheet.getByText('最近 3 次运行'))
+  // 只有还保留着输出的那一次可以看。
+  await user.click(sheet.getByRole('button', { name: '查看输出' }))
+  expect(await sheet.findByText('第 1 行')).toBeVisible()
+  expect(desk.got('watch_run')).toEqual([{ space: 'local', runId: 'before', after: 0, seen: 0 }])
+  await user.click(sheet.getByRole('button', { name: '收起输出' }))
+  expect(sheet.queryByRole('log')).toBeNull()
+})
+
+test('正常结束却没有写出任何内容，和还没有输出不是一回事', async () => {
+  const desk = withTasks(task({ run: run() }))
+  const next = feed(desk)
+  await open(desk)
+  expect(await screen.findByText('还没有输出')).toBeVisible()
+  const summary = past()
+  const last = run({ phase: 'ended', end: summary.end })
+  await next(last, log())
+  await running(desk, last, { history: [summary] })
+  expect(await screen.findByText('没有输出')).toBeVisible()
 })
 
 test('保存、启动、删除的途中关掉对话框，迟到的结果不再改变选择', async () => {

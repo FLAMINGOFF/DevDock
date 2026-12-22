@@ -66,7 +66,8 @@ pub struct TaskView {
     pub command: String,
     /// 任务绑定的目录。
     pub directory: String,
-    /// 正在进行的运行，或这次打开 DevDock 以来最近的一次。
+    /// 最近的一次运行，正在进行或刚刚结束。它没有启动起来，或者是在这次打开 DevDock 之前运行的，
+    /// 就没有输出可看，这里为空。
     pub run: Option<RunView>,
     /// 最近的在前。
     pub history: Vec<RunSummary>,
@@ -82,6 +83,8 @@ pub struct RunSummary {
     pub directory: String,
     pub started_ms: i64,
     pub end: Option<RunEnd>,
+    /// 输出还在内存里，可以查看。
+    pub has_output: bool,
 }
 
 #[derive(Debug, Clone, Serialize, TS)]
@@ -115,14 +118,16 @@ impl App {
 
     fn task_view(&self, catalog: &Catalog, task: Task, runs: &[RunRecord]) -> TaskView {
         let directory = catalog.directory(&task.project_id, task.worktree_id.as_ref());
+        let recent = runs.iter().filter(|run| run.task_id == task.id);
+        let history: Vec<_> = recent.take(RECENT).map(|run| self.summary(run)).collect();
+        // 最近一次没有启动起来时，内存里留着的是更早那次的输出，不能和最新的结论放在一起。
+        let run = self.runs.latest(&task.id).filter(|run| {
+            let newest = history.first();
+            !run.ended() || newest.is_none_or(|newest| newest.id == run.record.id)
+        });
         TaskView {
-            run: self.runs.latest(&task.id).map(|run| run.view()),
-            history: runs
-                .iter()
-                .filter(|run| run.task_id == task.id)
-                .take(RECENT)
-                .map(summary)
-                .collect(),
+            run: run.map(|run| run.view()),
+            history,
             command: task.spec.command_line(task.spec.port),
             directory: directory.map_or_else(String::new, |(_, path)| path.to_owned()),
             id: task.id,
@@ -131,6 +136,18 @@ impl App {
             name: task.name,
             spec: task.spec,
             revision: task.revision,
+        }
+    }
+
+    fn summary(&self, run: &RunRecord) -> RunSummary {
+        RunSummary {
+            id: run.id.clone(),
+            task_name: run.task_name.clone(),
+            task_revision: run.task_revision,
+            directory: run.cwd_display_path.clone(),
+            started_ms: run.started_ms,
+            end: run.end.clone(),
+            has_output: self.runs.find(&run.id).is_some(),
         }
     }
 
@@ -185,17 +202,6 @@ impl App {
             blocking(move || script_names(&dir.join("package.json"))).await
         };
         read.await.unwrap_or_default()
-    }
-}
-
-pub(super) fn summary(run: &RunRecord) -> RunSummary {
-    RunSummary {
-        id: run.id.clone(),
-        task_name: run.task_name.clone(),
-        task_revision: run.task_revision,
-        directory: run.cwd_display_path.clone(),
-        started_ms: run.started_ms,
-        end: run.end.clone(),
     }
 }
 

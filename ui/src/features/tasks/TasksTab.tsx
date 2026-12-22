@@ -149,7 +149,7 @@ function LastRun({ task }: { task: TaskView }) {
   }
   const last = history[0]
   if (!last) return <span>还没有运行过</span>
-  const { label, tone } = endState(task.spec.kind, last.end)
+  const { label, tone } = endState(last.end)
   return (
     <>
       <Tag tone={tone}>{label}</Tag>

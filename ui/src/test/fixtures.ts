@@ -181,6 +181,7 @@ export function run(change: Partial<RunView> = {}): RunView {
     startedMs: NOW,
     phase: 'running',
     port: 8080,
+    ready: { type: 'http', path: '/health', status: 200, timeoutMs: 15_000 },
     listening: 'closed',
     health: { state: 'waiting' },
     url: null,

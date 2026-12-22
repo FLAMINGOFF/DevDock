@@ -701,6 +701,102 @@ async fn files_that_cannot_run_leave_a_failed_record() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_running_service_keeps_the_check_it_started_with() {
+    let harbor = Harbor::new().await;
+    let port = free_port();
+    let spec = service(port, &["-fast"]);
+    let started_with = spec.ready.clone();
+    let id = harbor.save("服务", spec.clone()).await;
+    let run = harbor.run(&id).await;
+    let ready = harbor.until_ready(&run.id).await;
+    assert_eq!((&ready.ready, ready.revision), (&started_with, 1));
+
+    // 运行期间改成一个不存在的地址，类型和端口也一起改掉。
+    let Some(Ready::Http { status, .. }) = &started_with else {
+        unreachable!()
+    };
+    let changed = Ready::Http {
+        path: "/other".into(),
+        status: *status,
+        json_equals: BTreeMap::new(),
+        timeout_ms: 1_000,
+    };
+    let other = free_port();
+    let seen = Some(TaskSeen {
+        id: id.clone(),
+        revision: 1,
+    });
+    let edited = TaskSpec {
+        port: Some(other),
+        ready: Some(changed.clone()),
+        ..spec
+    };
+    let draft = harbor.draft("服务", edited);
+    harbor
+        .app
+        .save_task(TaskDraft { seen, ..draft })
+        .await
+        .unwrap();
+    // 等过一轮新的检查，结论仍然属于启动时的那个地址。
+    tokio::time::sleep(Duration::from_secs(4)).await;
+    let view = harbor.view(&id).await;
+    assert_eq!(view.revision, 2);
+    assert_eq!(view.spec.ready.as_ref(), Some(&changed));
+    let still = view.run.unwrap();
+    assert_eq!((&still.ready, still.revision), (&started_with, 1));
+    assert_eq!((still.phase, still.port), (Phase::Ready, Some(port)));
+    assert_eq!(still.health, Some(Health::Passed));
+    harbor.stop(&run.id).await;
+
+    // 下次启动才用新的。演示程序没有这个地址，所以不会就绪。
+    let run = harbor.run(&id).await;
+    assert_eq!((&run.ready, run.port), (&Some(changed), Some(other)));
+    let failed = harbor.follow(&run.id, |frame| {
+        matches!(frame.run.health, Some(Health::Failed { .. }))
+    });
+    assert_eq!(failed.await.run.unwrap().phase, Phase::Running);
+    harbor.stop(&run.id).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_failed_start_does_not_borrow_the_earlier_output() {
+    let harbor = Harbor::new().await;
+    let id = harbor.save("测试", task(TaskKind::Once, &["test"])).await;
+    let first = harbor.run(&id).await;
+    harbor.until_ended(&first.id).await;
+    let view = harbor.view(&id).await;
+    assert_eq!(view.run.unwrap().id, first.id);
+    assert!(view.history[0].has_output);
+
+    let program = harbor.dir().join(PROGRAM);
+    let good = harbor.bench.outside("harbor.exe");
+    std::fs::rename(&program, &good).unwrap();
+    std::fs::write(&program, "不是程序").unwrap();
+    let plan = harbor.prepare(&id, None).await.plan_id.unwrap();
+    let refused = harbor.app.start_run(WINDOW, &plan).await;
+    assert_eq!(code(refused), ErrorCode::LaunchFailed);
+    let view = harbor.view(&id).await;
+    assert!(view.run.is_none(), "{:?}", view.run);
+    let outputs: Vec<_> = view.history.iter().map(|run| run.has_output).collect();
+    assert_eq!(outputs, [false, true]);
+    // 以前的输出还能从它自己的那条记录里看。
+    assert_eq!(view.history[1].id, first.id);
+    let earlier = harbor.until_ended(&view.history[1].id).await;
+    assert!(earlier.lines.last().unwrap().text.contains("全部通过"));
+
+    // 再次成功启动之后，只保留最新的一份。
+    std::fs::rename(&good, &program).unwrap();
+    let again = harbor.run(&id).await;
+    harbor.until_ended(&again.id).await;
+    let view = harbor.view(&id).await;
+    assert_eq!(view.run.unwrap().id, again.id);
+    let outputs: Vec<_> = view.history.iter().map(|run| run.has_output).collect();
+    assert_eq!(outputs, [true, false, false]);
+    let gone = harbor.app.watch_run(&first.id, 0, 0).await;
+    assert_eq!(code(gone), ErrorCode::RunFinished);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn running_tasks_and_their_workspace_cannot_be_removed() {
     let harbor = Harbor::new().await;
     let port = free_port();

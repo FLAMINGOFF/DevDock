@@ -1,7 +1,8 @@
 //! 任务和运行的说法。
 
-import type { RunEnd, RunView, TaskKind } from '../../bridge/types'
+import type { RunEnd, RunSummary, RunView, TaskKind } from '../../bridge/types'
 import type { Tone } from '../../components/bits'
+import { duration } from '../../components/format'
 
 export const KINDS: Record<TaskKind, string> = { once: '一次性任务', service: '常驻服务' }
 
@@ -23,17 +24,18 @@ export function runState(run: RunView): State {
         ? { label: '没有响应停止请求', tone: 'warn' }
         : { label: '正在停止', tone: 'strong' }
     case 'ended':
-      return endState(run.kind, run.end)
+      return endState(run.end)
   }
 }
 
-export function endState(kind: TaskKind, end: RunEnd | null): State {
+export function endState(end: RunEnd | null): State {
   switch (end?.outcome) {
     case 'succeeded':
       return { label: '成功', tone: 'yes' }
     case 'failed':
       if (end.error === 'LAUNCH_FAILED') return { label: '没有启动', tone: 'no' }
-      return { label: kind === 'service' ? '意外退出' : '失败', tone: 'no' }
+      // 当时是不是常驻服务由结果说明。任务的类型之后可能改过。
+      return { label: end.error === 'SERVICE_EXITED' ? '意外退出' : '失败', tone: 'no' }
     case 'stopped':
       return { label: '已停止' }
     case 'interrupted':
@@ -64,4 +66,10 @@ export function endReason({ outcome, exitCode, error }: RunEnd): string | null {
   const code = (exitCode >>> 0).toString(16).toUpperCase()
   const meaning = CRASHES[code]
   return `退出码 0x${code}${meaning ? `，${meaning}` : ''}`
+}
+
+/** 运行了多久。没有启动起来，或者不知道何时结束时为空。 */
+export function elapsed({ startedMs, end }: RunSummary): string | null {
+  if (!end || end.outcome === 'interrupted' || end.error === 'LAUNCH_FAILED') return null
+  return duration(end.endedMs - startedMs)
 }

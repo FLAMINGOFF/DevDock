@@ -46,7 +46,7 @@ export function RunLog({ output, live }: { output: Output; live: boolean }) {
         {open.map(line => (
           <Line key={line.stream} line={line} />
         ))}
-        {empty && <p className="cap">还没有输出</p>}
+        {empty && <p className="cap">{output.finished ? '没有输出' : '还没有输出'}</p>}
       </div>
       {held && (
         <Button icon="arrow" onClick={() => setHeld(null)}>

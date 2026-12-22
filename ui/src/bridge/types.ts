@@ -509,12 +509,20 @@ export type RunSummary = { id: RunId, taskName: string, taskRevision: number,
 /**
  * 当时的任务目录。
  */
-directory: string, startedMs: number, end: RunEnd | null, };
+directory: string, startedMs: number, end: RunEnd | null,
+/**
+ * 输出还在内存里，可以查看。
+ */
+hasOutput: boolean, };
 
 /**
  * 一次运行的当前状态。进程、端口和就绪是三个独立的信号。
  */
 export type RunView = { id: RunId, taskId: TaskId, projectId: ProjectId, worktreeId: WorktreeId | null, name: string, revision: number, kind: TaskKind, directory: string, command: string, startedMs: number, phase: Phase, port: number | null,
+/**
+ * 启动时的就绪检查。任务之后改过，也仍然按它检查。
+ */
+ready: Ready | null,
 /**
  * 端口由谁监听。任务不使用端口时为空。
  */
@@ -634,7 +642,8 @@ command: string,
  */
 directory: string,
 /**
- * 正在进行的运行，或这次打开 DevDock 以来最近的一次。
+ * 最近的一次运行，正在进行或刚刚结束。它没有启动起来，或者是在这次打开 DevDock 之前运行的，
+ * 就没有输出可看，这里为空。
  */
 run: RunView | null,
 /**
