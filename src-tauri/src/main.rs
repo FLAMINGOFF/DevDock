@@ -58,6 +58,8 @@ fn main() {
                 ));
             }
             app.manage(Desk::new(data));
+            #[cfg(windows)]
+            tray::listen(app.handle());
             // 打开窗口要几百毫秒，同时打开数据文件，页面一来就能取到。打不开时页面会再试一次并
             // 说明原因。
             let handle = app.handle().clone();

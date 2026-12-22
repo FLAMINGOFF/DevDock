@@ -85,10 +85,12 @@ test('任务：端口被占用时换一个，停止后没有残留，退出前�
 
   /** 关闭窗口：取消、收进托盘、再次启动唤醒，最后停止并退出。 */
   async function leaveRunning() {
-    app.requestClose()
+    // 接连要求两次也只问一遍。
+    app.requestCloseTwice()
     await app.see('还有任务在运行')
     await app.click('取消')
     await app.gone('还有任务在运行')
+    equal(app.systemDialogs(), 0, '又弹出了一个系统对话框')
 
     app.requestClose()
     await app.click('留在后台运行')

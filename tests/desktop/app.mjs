@@ -233,18 +233,28 @@ class App {
     control(this.pid, 'close')
   }
 
+  /** 与双击窗口的关闭按钮相同。只能在 Windows 上使用。 */
+  requestCloseTwice() {
+    control(this.pid, 'closeTwice')
+  }
+
   /** 窗口没有收进托盘。只能在 Windows 上使用。 */
   visible() {
     return control(this.pid, 'visible') === 'True'
   }
 
+  /** 正在显示的系统对话框有几个。只能在 Windows 上使用。 */
+  systemDialogs() {
+    return Number(control(this.pid, 'dialogs'))
+  }
+
   /** 在标题为 `title` 的系统窗口里选定一个目录。只能在 Windows 上使用。 */
   async chooseFolder(title, path) {
-    // 窗口刚出现时可能还不能用，所以一直填到它关闭为止。
+    // 一直操作到窗口关闭为止。
     let chosen = false
     await this.#until(`在「${title}」里选定目录`, () => {
       try {
-        onWindow(this.pid, title, choose(path))
+        onWindow(this.pid, title, choose(path, chosen))
         chosen = true
       } catch (error) {
         if (!error.message.includes('window not found')) throw error
@@ -315,11 +325,25 @@ function end(data) {
   return left.length === 0
 }
 
+// 不用 taskkill：它会发给进程的每个顶层窗口，连同界面框架内部的隐藏窗口一起关掉。
+const CLOSE = `
+if (-not $user32::PostMessage($window, 0x10, [IntPtr]::Zero, [IntPtr]::Zero)) { throw 'not posted' }`
+
 /** 对程序的主窗口可以做的事，只用于 Windows。 */
 const ACTIONS = {
-  // 不用 taskkill：它会发给进程的每个顶层窗口，连同界面框架内部的隐藏窗口一起关掉。
-  close: `if (-not $user32::PostMessage($window, 0x10, [IntPtr]::Zero, [IntPtr]::Zero)) { throw 'not posted' }`,
+  close: CLOSE,
+  closeTwice: CLOSE + CLOSE,
   visible: '$user32::IsWindowVisible($window)',
+  dialogs: `
+$self = $owner
+$count = 0
+$dialog = [IntPtr]::Zero
+do {
+  $dialog = $user32::FindWindowEx([IntPtr]::Zero, $dialog, '#32770', [NullString]::Value)
+  [void]$user32::GetWindowThreadProcessId($dialog, [ref]$owner)
+  if ($dialog -ne [IntPtr]::Zero -and $owner -eq $self) { $count += 1 }
+} until ($dialog -eq [IntPtr]::Zero)
+$count`,
   // 通过系统的辅助功能接口读出界面上的文字，和读屏软件看到的一样。
   text: `
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
@@ -332,14 +356,23 @@ $names = $root.FindAll($inside, [Windows.Automation.Condition]::TrueCondition).C
 /**
  * 在目录选择窗口里填写位置，再点确定。输入框的编号是 1152，确定按钮是 1。
  *
- * 第一次确定只是进到这个目录，输入框里换成它的名称，再确定一次才选定它。
+ * 第一次确定只是进到这个目录，输入框里换成它的名称，再确定一次才选定它。`entered` 表示已经确定过。
  */
-const choose = path => `
-$name = New-Object Text.StringBuilder 300
-[void]$user32::SendDlgItemMessage($window, 1152, 0x0D, [IntPtr]300, $name)
-if ($name.ToString() -ne '${basename(path)}') {
-  $written = $user32::SendDlgItemMessage($window, 1152, 0x0C, [IntPtr]::Zero, '${path}')
-  if ($written -ne [IntPtr]1) { throw 'not ready' }
+const choose = (path, entered) => `
+$text = New-Object Text.StringBuilder 300
+function Name {
+  [void]$user32::SendDlgItemMessage($window, 1152, 0x0D, [IntPtr]300, $text)
+  $text.ToString()
+}
+# 窗口打开后会自己填上初始目录的名称。在那之前写进去的位置会被盖掉，选定的就是初始目录。
+foreach ($_ in 1..30) {
+  if (Name) { break }
+  Start-Sleep -Milliseconds 100
+}
+if (-not ($${entered} -and (Name) -eq '${basename(path)}')) {
+  [void]$user32::SendDlgItemMessage($window, 1152, 0x0C, [IntPtr]::Zero, '${path}')
+  Start-Sleep -Milliseconds 300
+  if ((Name) -ne '${path}') { throw 'not ready' }
 }
 [void]$user32::PostMessage($window, 0x111, [IntPtr]1, [IntPtr]::Zero)`
 

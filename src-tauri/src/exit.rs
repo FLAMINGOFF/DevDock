@@ -21,6 +21,8 @@ const PATIENCE: Duration = Duration::from_secs(2);
 pub struct Exit {
     page: Mutex<Option<Channel<Vec<RunView>>>>,
     shown: Mutex<Option<oneshot::Sender<()>>>,
+    /// 正在等页面显示对话框。
+    asking: tokio::sync::Mutex<()>,
 }
 
 impl Exit {
@@ -36,8 +38,12 @@ impl Exit {
         }
     }
 
-    /// 请页面显示对话框，返回它是否显示了。
+    /// 请页面显示对话框。返回 false 时要改用系统对话框。
     async fn ask(&self, runs: Vec<RunView>) -> bool {
+        // 接连要求了两次，例如双击关闭按钮。由上一次负责，否则会再弹出一个系统对话框。
+        let Ok(_asking) = self.asking.try_lock() else {
+            return true;
+        };
         let (reply, shown) = oneshot::channel();
         *self.shown.lock().unwrap() = Some(reply);
         let sent = {
