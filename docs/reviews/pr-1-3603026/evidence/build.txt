@@ -1,0 +1,13 @@
+TypeScript without probes   exit 0
+TypeScript with probes      exit 0
+Vite build                  exit 0
+vite v8.4.5 building client environment for production...
+transforming...
+✓ 115 modules transformed.
+rendering chunks...
+computing gzip size...
+ui/dist/index.html                   0.44 kB │ gzip:   0.28 kB
+ui/dist/assets/index-C17U0a9b.css   12.33 kB │ gzip:   3.53 kB
+ui/dist/assets/index-BXofYLW-.js   359.07 kB │ gzip: 111.11 kB
+
+✓ built in 337ms
