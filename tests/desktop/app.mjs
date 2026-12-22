@@ -254,7 +254,7 @@ class App {
     let chosen = false
     await this.#until(`在「${title}」里选定目录`, () => {
       try {
-        onWindow(this.pid, title, choose(path, chosen))
+        onWindow(this.pid, title, choose(path))
         chosen = true
       } catch (error) {
         if (!error.message.includes('window not found')) throw error
@@ -356,23 +356,17 @@ $names = $root.FindAll($inside, [Windows.Automation.Condition]::TrueCondition).C
 /**
  * 在目录选择窗口里填写位置，再点确定。输入框的编号是 1152，确定按钮是 1。
  *
- * 第一次确定只是进到这个目录，输入框里换成它的名称，再确定一次才选定它。`entered` 表示已经确定过。
+ * 第一次确定只是进到这个目录，输入框里换成它的名称，再确定一次才选定它。
  */
-const choose = (path, entered) => `
+const choose = path => `
+# 窗口准备好之后才显示。在那之前写进去的位置不算数，选定的会是它一开始所在的目录。
+if (-not $user32::IsWindowVisible($window)) { throw 'not ready' }
 $text = New-Object Text.StringBuilder 300
-function Name {
-  [void]$user32::SendDlgItemMessage($window, 1152, 0x0D, [IntPtr]300, $text)
-  $text.ToString()
-}
-# 窗口打开后会自己填上初始目录的名称。在那之前写进去的位置会被盖掉，选定的就是初始目录。
-foreach ($_ in 1..30) {
-  if (Name) { break }
-  Start-Sleep -Milliseconds 100
-}
-if (-not ($${entered} -and (Name) -eq '${basename(path)}')) {
-  [void]$user32::SendDlgItemMessage($window, 1152, 0x0C, [IntPtr]::Zero, '${path}')
-  Start-Sleep -Milliseconds 300
-  if ((Name) -ne '${path}') { throw 'not ready' }
+[void]$user32::SendDlgItemMessage($window, 1152, 0x0D, [IntPtr]300, $text)
+switch ($text.ToString()) {
+  '${path}' { throw 'still going there' }
+  '${basename(path)}' { }
+  default { [void]$user32::SendDlgItemMessage($window, 1152, 0x0C, [IntPtr]::Zero, '${path}') }
 }
 [void]$user32::PostMessage($window, 0x111, [IntPtr]1, [IntPtr]::Zero)`
 
