@@ -41,13 +41,8 @@ try {
   })
   const exited = once(child, 'exit')
   await until('窗口', () => control(child.pid, 'visible') === 'True')
-  let text = ''
-  const home = () => {
-    text = readWindow(child.pid)
-    return text.includes('打开样例')
-  }
-  const seen = await until('首页', home, SLOW_START).catch(error => error)
-  console.log(`界面上有首页：${seen}\n${text}`)
+  // 正式版没有调试端口，所以像读屏软件那样读界面。读到按钮，说明页面已经载入并取到了数据。
+  await until('首页', () => readWindow(child.pid).includes('打开样例'), SLOW_START)
   ok(existsSync(join(data, 'devdock.sqlite3')), '没有建立数据文件')
   equal(child.exitCode, null, '程序自己退出了')
   control(child.pid, 'close')
