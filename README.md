@@ -8,7 +8,7 @@ DevDock 是面向多项目开发者的本地桌面工作台。打开昨天的项
 
 ![半分钟演示：搜索提交编号，打开两份报告，比较版本，启动服务并处理端口冲突，最后保存位置](docs/images/demo.webp)
 
-画面录自真实程序，项目、提交和报告来自自带的样例，全部虚构。录制环境是 Linux，Windows 上的字体会略有不同。
+画面录自 Windows 上的真实程序，项目、提交和报告来自自带的样例，全部虚构。
 
 ## 安装
 
@@ -114,7 +114,7 @@ cargo build --manifest-path src-tauri/Cargo.toml --example scan --bin harbor-dem
 npm run test:desktop
 ```
 
-Windows 需要与 WebView2 同版本的 [msedgedriver](https://developer.microsoft.com/microsoft-edge/tools/webdriver/)，并把它所在的目录写入环境变量 `EDGEWEBDRIVER`。Linux 需要 `webkitgtk-webdriver`，较早的发行版里叫 `webkit2gtk-driver`。系统的目录选择窗口不受 WebDriver 控制，测试改用示例程序登记工作区。同样的准备之后，还可以执行 `node tests/desktop/measure.mjs` 测量性能，执行 `node tests/desktop/demo.mjs` 重新录制上面的演示。
+Windows 需要与 WebView2 同版本的 [msedgedriver](https://developer.microsoft.com/microsoft-edge/tools/webdriver/)，并把它所在的目录写入环境变量 `EDGEWEBDRIVER`。Linux 需要 `webkitgtk-webdriver`，较早的发行版里叫 `webkit2gtk-driver`。系统的目录选择窗口不受 WebDriver 控制，测试在 Windows 上直接操作它，在 Linux 上改由示例程序登记工作区。同样的准备之后，还可以执行 `node tests/desktop/measure.mjs` 测量性能，执行 `node tests/desktop/demo.mjs` 重新录制上面的演示。
 
 界面使用的类型由 Rust 生成。改动命令的参数或返回值之后，在 `src-tauri` 目录以环境变量 `UPDATE_BINDINGS=1` 执行 `cargo test --lib bindings`，更新 [types.ts](ui/src/bridge/types.ts)。
 
