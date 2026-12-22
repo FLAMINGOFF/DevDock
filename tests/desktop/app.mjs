@@ -9,11 +9,13 @@ import { createServer } from 'node:net'
 import { join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 
-const windows = process.platform === 'win32'
+export const windows = process.platform === 'win32'
 const ELEMENT = 'element-6066-11e4-a52e-4f735466cecf'
 const PATIENCE = 20_000
 /** 单次请求的上限。启动程序也在一次请求里完成，所以比其他等待更久。 */
 const REQUEST_LIMIT = 60_000
+/** 页面正在变化时，驱动会以这些理由拒绝点击。这时还没有点下去，可以再试。 */
+const NOT_YET = ['element click intercepted', 'element not interactable', 'stale element reference']
 
 const root = join(import.meta.dirname, '..', '..')
 const program =
@@ -114,18 +116,29 @@ class App {
     const text = literal(name)
     const controls =
       '//*[self::button or self::summary or self::label or @role="option"][not(@disabled)]'
-    const id = await this.#find(`控件「${name}」`, [
+    const paths = [
       `${controls}[@aria-label=${text} or normalize-space()=${text} or .//b[normalize-space()=${text}]]`,
       `${controls}[starts-with(normalize-space(), ${text})]`,
-    ])
-    await this.#call('POST', `/element/${id}/click`, {})
+    ]
+    const deadline = Date.now() + PATIENCE
+    for (;;) {
+      const id = await this.#find(`控件「${name}」`, paths)
+      try {
+        return await this.#call('POST', `/element/${id}/click`, {})
+      } catch (error) {
+        if (!NOT_YET.includes(error.code) || Date.now() > deadline) throw error
+      }
+      await sleep(100)
+    }
   }
 
   /** 在标签符合的输入框里写入文字。 */
   async fill(label, value) {
     const id = await this.#field(label, 'self::input or self::textarea')
     await this.#call('POST', `/element/${id}/clear`, {})
-    await this.#call('POST', `/element/${id}/value`, { text: value })
+    // WebKitWebDriver 会丢掉换行字符，用回车键代替。
+    const text = value.replaceAll('\n', '\uE007')
+    await this.#call('POST', `/element/${id}/value`, { text })
   }
 
   /** 在标签符合的下拉列表里选择以 `option` 开头的一项。 */
@@ -151,6 +164,11 @@ class App {
     await this.#until(`文字「${text}」`, async () => (await this.text()).includes(text))
   }
 
+  /** 等待文字符合 `pattern`，返回匹配的结果。 */
+  shows(pattern) {
+    return this.#until(`符合 ${pattern} 的文字`, async () => (await this.text()).match(pattern))
+  }
+
   async gone(text) {
     await this.#until(`文字「${text}」消失`, async () => !(await this.text()).includes(text))
   }
@@ -173,16 +191,31 @@ class App {
     return Buffer.from(await this.#call('GET', '/screenshot'), 'base64')
   }
 
+  /** 与点击窗口的关闭按钮相同。只能在 Windows 上使用，Linux 的驱动没有对应的操作。 */
+  requestClose() {
+    control(this.#desktop.child.pid, 'close')
+  }
+
+  /** 窗口没有收进托盘。只能在 Windows 上使用。 */
+  visible() {
+    return control(this.#desktop.child.pid, 'visible') === 'True'
+  }
+
   /** 正常关闭窗口并等待程序退出。重复调用没有影响。 */
   async close() {
     if (this.#closed) return
-    this.#closed = true
     if (this.#desktop) {
-      closeWindow(this.#desktop.child.pid)
+      this.requestClose()
     } else {
       await this.#call('DELETE', '/window').catch(() => {})
       await this.#call('DELETE', '').catch(() => {})
     }
+    await this.exited()
+  }
+
+  /** 等待程序退出。在那之后数据目录可以再次使用。 */
+  async exited() {
+    this.#closed = true
     this.#driver.kill()
     let exited = false
     this.#exited.then(() => {
@@ -201,12 +234,15 @@ class App {
   }
 }
 
-/**
- * 向程序的主窗口发送关闭请求，与点击关闭按钮相同。
- *
- * 不用 taskkill：它把请求发给进程的每个顶层窗口，会连同界面框架内部的隐藏窗口一起关掉。
- */
-function closeWindow(pid) {
+/** 对程序的主窗口可以做的事。 */
+const ACTIONS = {
+  // 不用 taskkill：它会发给进程的每个顶层窗口，连同界面框架内部的隐藏窗口一起关掉。
+  close: `if (-not $user32::PostMessage($window, 0x10, [IntPtr]::Zero, [IntPtr]::Zero)) { throw 'not posted' }`,
+  visible: '$user32::IsWindowVisible($window)',
+}
+
+/** 按标题和进程号找到主窗口，返回操作的输出。 */
+function control(pid, action) {
   const script = `
 $ErrorActionPreference = 'Stop'
 $user32 = Add-Type -PassThru -Namespace DevDock -Name User32 -MemberDefinition @'
@@ -216,6 +252,8 @@ public static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string typ
 public static extern uint GetWindowThreadProcessId(IntPtr window, out uint process);
 [DllImport("user32.dll")]
 public static extern bool PostMessage(IntPtr window, uint message, IntPtr w, IntPtr l);
+[DllImport("user32.dll")]
+public static extern bool IsWindowVisible(IntPtr window);
 '@
 $window = [IntPtr]::Zero
 do {
@@ -224,11 +262,19 @@ do {
   [uint32]$owner = 0
   [void]$user32::GetWindowThreadProcessId($window, [ref]$owner)
 } until ($owner -eq ${pid})
-if (-not $user32::PostMessage($window, 0x10, [IntPtr]::Zero, [IntPtr]::Zero)) { throw 'not posted' }
+${ACTIONS[action]}
 `
   const encoded = Buffer.from(script, 'utf16le').toString('base64')
-  const result = spawnSync('powershell', ['-NoProfile', '-EncodedCommand', encoded])
-  if (result.status !== 0) throw new Error(`没有关闭窗口：${result.error ?? result.stderr}`)
+  const options = { encoding: 'utf8' }
+  const result = spawnSync('powershell', ['-NoProfile', '-EncodedCommand', encoded], options)
+  if (result.status !== 0) throw new Error(`窗口操作失败：${result.error ?? result.stderr}`)
+  return result.stdout.trim()
+}
+
+/** 再启动一次程序。已经有一个在运行时，它只唤醒窗口，然后自己退出。 */
+export async function launchAgain(data) {
+  const child = spawn(program, [], { env: { ...process.env, DEVDOCK_DATA_DIR: data } })
+  await once(child, 'exit')
 }
 
 async function debuggable(port) {
@@ -247,12 +293,13 @@ async function request(base, method, path, body) {
     signal: AbortSignal.timeout(REQUEST_LIMIT),
   })
   const { value } = await response.json()
-  if (!response.ok) throw new Error(`${method} ${path}：${value.error} ${value.message}`)
-  return value
+  if (response.ok) return value
+  const error = new Error(`${method} ${path}：${value.error} ${value.message}`)
+  throw Object.assign(error, { code: value.error })
 }
 
 /** 反复尝试，直到得到结果。页面更新期间元素可能失效，此时重新查找。 */
-async function until(description, attempt) {
+export async function until(description, attempt) {
   const deadline = Date.now() + PATIENCE
   let last
   while (Date.now() < deadline) {
@@ -272,7 +319,7 @@ function literal(text) {
   return text.includes('"') ? `'${text}'` : `"${text}"`
 }
 
-async function freePort() {
+export async function freePort() {
   const server = createServer().listen(0, '127.0.0.1')
   await once(server, 'listening')
   const { port } = server.address()

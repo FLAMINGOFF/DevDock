@@ -1,7 +1,16 @@
 //! 在临时目录里搭出真实的工作区。仓库都由本机 Git 现场生成，提交编号每次不同。
 
-import { execFileSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { execFileSync, spawn } from 'node:child_process'
+import { once } from 'node:events'
+import {
+  copyFileSync,
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
@@ -13,16 +22,18 @@ const AUTHOR = {
   GIT_COMMITTER_EMAIL: 'demo@example.invalid',
 }
 
-const scanner = join(
-  import.meta.dirname,
-  '..',
-  '..',
-  'src-tauri',
-  'target',
-  'debug',
-  'examples',
-  process.platform === 'win32' ? 'scan.exe' : 'scan',
-)
+const built = join(import.meta.dirname, '..', '..', 'src-tauri', 'target', 'debug')
+const suffix = process.platform === 'win32' ? '.exe' : ''
+const scanner = join(built, 'examples', `scan${suffix}`)
+/** 虚构的 HarborAPI 服务。 */
+const demo = join(built, `harbor-demo${suffix}`)
+
+/** 不由 DevDock 启动的服务，占住一个端口并返回同样的健康响应。 */
+export async function outsider(port) {
+  const child = spawn(demo, ['demo', '-fast', '-listen', `127.0.0.1:${port}`])
+  await once(child.stdout, 'data')
+  return child
+}
 
 export class Workspace {
   #base = realpathSync.native(mkdtempSync(join(tmpdir(), 'devdock-')))
@@ -40,6 +51,13 @@ export class Workspace {
     const file = join(this.path, path)
     mkdirSync(dirname(file), { recursive: true })
     writeFileSync(file, text)
+  }
+
+  /** 把演示服务放到项目里，当作构建结果。 */
+  install(path) {
+    const file = join(this.path, path)
+    mkdirSync(dirname(file), { recursive: true })
+    copyFileSync(demo, file)
   }
 
   /**

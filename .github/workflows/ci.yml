@@ -96,8 +96,8 @@ jobs:
         run: node .github/report.mjs 桌面版静态检查 cargo clippy --locked --manifest-path src-tauri/Cargo.toml --features desktop --bins -- -D warnings
       - name: 构建桌面版
         run: node .github/report.mjs 桌面版构建 node node_modules/@tauri-apps/cli/tauri.js build --debug --no-bundle
-      - name: 构建预置数据的示例
-        run: cargo build --locked --manifest-path src-tauri/Cargo.toml --example scan
+      - name: 构建测试用到的程序
+        run: cargo build --locked --manifest-path src-tauri/Cargo.toml --example scan --bin harbor-demo
       # 驱动必须与 WebView2 的版本一致，镜像自带的驱动对应的是 Edge。
       - name: 下载 WebView2 的驱动
         if: runner.os == 'Windows'
