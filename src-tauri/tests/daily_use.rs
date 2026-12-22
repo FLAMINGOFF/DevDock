@@ -702,6 +702,32 @@ async fn changes_on_disk_show_up_without_a_manual_refresh() {
     follower.abort();
 }
 
+#[tokio::test]
+async fn a_folder_moved_right_after_startup_is_still_noticed() {
+    let bench = Bench::new();
+    bench.folder("App", &["go.mod"]);
+    let app = Arc::new(bench.open());
+    let root = add_root(&app, &bench.work()).await;
+    let mut updates = app.subscribe();
+    let follower = tokio::spawn(Arc::clone(&app).follow_changes());
+    let scanned = |change: &Change| {
+        change
+            == &Change::Scan {
+                root_id: root.clone(),
+                running: false,
+            }
+    };
+    until(&mut updates, scanned).await;
+    // 紧接着第一轮扫描移走目录，此时还没有等到任何一次安静期。
+    std::fs::rename(bench.work().join("App"), bench.work().join("App2")).unwrap();
+    until(&mut updates, scanned).await;
+    let overview = app.overview().await.unwrap();
+    let app_card = |name: &str| overview.projects.iter().find(|card| card.folder == name);
+    assert!(app_card("App").unwrap().missing);
+    assert!(!app_card("App2").unwrap().missing);
+    follower.abort();
+}
+
 async fn known(app: &App, root: &RootId) -> Vec<String> {
     let projects = app.projects().await.unwrap();
     projects

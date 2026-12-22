@@ -5,6 +5,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
+use std::time::SystemTime;
 
 use futures_util::{StreamExt, stream};
 use serde::Serialize;
@@ -131,6 +132,7 @@ pub(super) struct Registry(Mutex<HashMap<RootId, Slot>>);
 struct Slot {
     ticket: Ticket,
     running: bool,
+    started: SystemTime,
 }
 
 #[derive(Clone)]
@@ -158,6 +160,7 @@ impl Registry {
             Slot {
                 ticket: ticket.clone(),
                 running: true,
+                started: SystemTime::now(),
             },
         );
         ticket
@@ -176,6 +179,12 @@ impl Registry {
         if let Some(slot) = self.0.lock().unwrap().get(root) {
             slot.ticket.cancel.cancel();
         }
+    }
+
+    /// 最近一轮扫描开始的时刻，用来和文件系统记录的修改时间比较。
+    pub fn last_started(&self, root: &RootId) -> Option<SystemTime> {
+        let slots = self.0.lock().unwrap();
+        slots.get(root).map(|slot| slot.started)
     }
 
     pub fn is_running(&self, root: &RootId) -> bool {

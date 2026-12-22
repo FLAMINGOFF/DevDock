@@ -6,7 +6,7 @@
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use tokio::sync::Notify;
 use tokio::task::JoinSet;
@@ -28,6 +28,8 @@ const QUIET: Duration = Duration::from_millis(300);
 const LONGEST: Duration = Duration::from_secs(2);
 /// 同一个工作区两次自动扫描的最短间隔。
 const RESCAN: Duration = Duration::from_secs(5);
+/// 目录的修改时间可能略早于实际时刻。
+const COARSE: Duration = Duration::from_millis(50);
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 enum Signal {
@@ -160,6 +162,8 @@ impl Rescans {
 struct Folders {
     watch: Option<FolderWatch>,
     dirs: HashMap<PathBuf, HashSet<RootId>>,
+    /// 刚开始监听的目录，以及它们当时的修改时间。
+    fresh: Vec<(PathBuf, SystemTime)>,
 }
 
 impl App {
@@ -169,13 +173,13 @@ impl App {
         let mut updates = self.subscribe();
         let mut rescans = Rescans::default();
         let mut running = JoinSet::new();
-        let mut folders = Folders::default();
+        // 先监听再扫描，这样扫描期间的变化也不会漏掉。
+        let mut folders = self.watch_folders(Folders::default()).await;
         for root in self.roots().await.unwrap_or_default() {
             rescans.request(root.id);
         }
         // 扫描完成前也能搜索上次登记的资料。
         let _ = self.index_materials().await;
-        inbox.put(Signal::Layout);
         loop {
             tokio::select! {
                 update = updates.next() => match update {
@@ -185,7 +189,12 @@ impl App {
                 signals = inbox.next_batch() => {
                     for signal in signals {
                         match signal {
-                            Signal::Layout => folders = self.watch_folders(folders).await,
+                            Signal::Layout => {
+                                folders = self.watch_folders(folders).await;
+                                for root in self.changed_before_watching(&mut folders) {
+                                    rescans.request(root);
+                                }
+                            }
                             Signal::Entries(dir) => {
                                 for root in folders.dirs.get(&dir).into_iter().flatten() {
                                     rescans.request(root.clone());
@@ -234,6 +243,20 @@ impl App {
         }
     }
 
+    /// 新监听的目录如果在上次开始扫描之后变过，这些变化可能没有被任何一方看到。
+    fn changed_before_watching(&self, folders: &mut Folders) -> HashSet<RootId> {
+        let mut outdated = HashSet::new();
+        for (dir, modified) in std::mem::take(&mut folders.fresh) {
+            for root in folders.dirs.get(&dir).into_iter().flatten() {
+                let scanned = self.scans.last_started(root);
+                if scanned.is_some_and(|started| modified + COARSE >= started) {
+                    outdated.insert(root.clone());
+                }
+            }
+        }
+        outdated
+    }
+
     /// 按当前登记的内容调整监听的目录。
     async fn watch_folders(&self, mut folders: Folders) -> Folders {
         let Ok(catalog) = self.store.catalog().await else {
@@ -261,12 +284,17 @@ impl App {
                     watch.remove(dir);
                 }
             }
-            folders.dirs = wanted
-                .into_iter()
-                .filter(|(dir, _)| {
-                    folders.dirs.contains_key(dir) || watch.add(dir, Depth::Entries).is_ok()
-                })
-                .collect();
+            let known = std::mem::take(&mut folders.dirs);
+            for (dir, roots) in wanted {
+                if !known.contains_key(&dir) {
+                    if watch.add(&dir, Depth::Entries).is_err() {
+                        continue;
+                    }
+                    let modified = std::fs::metadata(&dir).and_then(|dir| dir.modified());
+                    folders.fresh.extend(modified.map(|at| (dir.clone(), at)));
+                }
+                folders.dirs.insert(dir, roots);
+            }
             Ok::<_, AppError>(folders)
         });
         work.await.unwrap_or_default()
