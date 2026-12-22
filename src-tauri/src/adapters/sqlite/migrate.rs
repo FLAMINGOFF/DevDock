@@ -12,16 +12,23 @@ const STEPS: [&str; 2] = [
     include_str!("../../../migrations/0002_local_preferences.sql"),
 ];
 
-pub fn run(connection: &mut Connection, file: Option<&Path>) -> StoreResult<()> {
+/// 文件现在的版本，新文件为 0。不认识的版本一律拒绝，这一步只读取，不改动文件。
+pub fn check(connection: &Connection) -> StoreResult<usize> {
     let found = version(connection)?;
-    let supported = STEPS.len() as i64;
-    if found > supported {
-        return Err(StoreError::TooNew { found, supported });
+    let supported = STEPS.len();
+    match usize::try_from(found) {
+        Ok(version) if version <= supported => Ok(version),
+        Ok(_) => Err(StoreError::TooNew { found, supported }),
+        Err(_) => Err(StoreError::UnknownFormat(found)),
     }
-    if let Some(file) = file.filter(|_| (1..supported).contains(&found)) {
+}
+
+pub fn run(connection: &mut Connection, file: Option<&Path>) -> StoreResult<()> {
+    let found = check(connection)?;
+    if let Some(file) = file.filter(|_| (1..STEPS.len()).contains(&found)) {
         back_up(connection, &backup_path(file, found))?;
     }
-    for step in &STEPS[found as usize..] {
+    for step in &STEPS[found..] {
         if let Err(error) = connection.execute_batch(step) {
             if !connection.is_autocommit() {
                 connection.execute_batch("ROLLBACK")?;
@@ -37,7 +44,7 @@ fn version(connection: &Connection) -> StoreResult<i64> {
 }
 
 /// 升级前的完整副本，与数据文件放在一起，例如 `devdock.sqlite3.v1.bak`。
-pub fn backup_path(file: &Path, version: i64) -> PathBuf {
+pub fn backup_path(file: &Path, version: usize) -> PathBuf {
     let mut name = file.as_os_str().to_owned();
     name.push(format!(".v{version}.bak"));
     PathBuf::from(name)
@@ -150,12 +157,21 @@ mod tests {
     }
 
     #[test]
-    fn newer_files_are_refused_untouched() {
+    fn unknown_versions_are_refused_untouched() {
         let mut connection = Connection::open_in_memory().unwrap();
-        connection.pragma_update(None, "user_version", 99).unwrap();
-        assert!(matches!(
-            run(&mut connection, None),
-            Err(StoreError::TooNew { found: 99, .. })
-        ));
+        for (found, too_new) in [(99, true), (-1, false), (i64::from(i32::MIN), false)] {
+            connection
+                .pragma_update(None, "user_version", found)
+                .unwrap();
+            let refused = run(&mut connection, None).unwrap_err();
+            match refused {
+                StoreError::TooNew { found: seen, .. } => assert!(too_new && seen == found),
+                StoreError::UnknownFormat(seen) => assert!(!too_new && seen == found),
+                other => panic!("{other}"),
+            }
+            assert_eq!(version(&connection).unwrap(), found);
+            let sql = "SELECT CAST(count(*) AS TEXT) FROM sqlite_schema";
+            assert_eq!(text(&connection, sql), "0");
+        }
     }
 }
