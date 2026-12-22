@@ -221,8 +221,7 @@ test('显示完一批输出之后才要下一批', async () => {
     return { run: run(), log: batch, version: after + 1 }
   })
   await open(desk)
-  await screen.findByText('第 2 行')
-  expect(shown).toEqual(['还没有输出', '第 1 行', '第 1 行第 2 行'])
+  await waitFor(() => expect(shown).toEqual(['还没有输出', '第 1 行', '第 1 行第 2 行']))
 })
 
 test('向上翻看时输出停住，回到最新再继续跟随', async () => {
