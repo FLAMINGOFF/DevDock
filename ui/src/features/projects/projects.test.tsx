@@ -182,6 +182,30 @@ test('普通目录列出文件，不出现分支、提交和改动', async () =>
   expect(desk.got('refresh_project')).toEqual([])
 })
 
+test('移除工作区之前列出会删除的记录，有任务在运行时不移除', async () => {
+  const desk = new Desk()
+  desk.on('root_usage', () => ({ projects: 1, bookmarks: 2, tasks: 3, reviews: 4 }))
+  desk.on('remove_root', () => {
+    throw failure('RUN_ACTIVE', '还有任务在运行。请先停止它。')
+  })
+  const user = desk.open()
+  await user.click(await screen.findByRole('button', { name: 'work' }))
+  await user.click(await screen.findByRole('button', { name: '移除工作区…' }))
+  const dialog = screen.getByRole('dialog', { name: '移除工作区' })
+  expect(
+    await within(dialog).findByText(/1 个项目、3 个任务、2 个书签、4 条确认或忽略过的资料关联/),
+  ).toBeVisible()
+  await user.click(within(dialog).getByRole('button', { name: '移除' }))
+  expect(await within(dialog).findByText(/还有任务在运行/)).toBeVisible()
+
+  desk.on('remove_root', () => {
+    desk.overview = overview({ roots: [], projects: [] })
+  })
+  await user.click(within(dialog).getByRole('button', { name: '移除' }))
+  expect(await screen.findByText(`已移除工作区 ${root.path}`)).toBeInTheDocument()
+  expect(desk.got('remove_root')).toHaveLength(2)
+})
+
 test('目录移走后，核对新位置再改绑', async () => {
   const gone = project({ presence: 'missing', worktrees: [tree({ presence: 'missing' })] })
   const desk = new Desk({ view: gone })

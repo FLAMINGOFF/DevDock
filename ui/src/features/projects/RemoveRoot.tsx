@@ -42,8 +42,8 @@ export function RemoveRoot({ root, onClose }: { root: RootView; onClose: () => v
       {usage.data && (
         <p>
           DevDock 会删除与它有关的记录：{count(usage.data.projects)} 个项目、
-          {count(usage.data.bookmarks)} 个书签、{count(usage.data.reviews)}
-          条确认或忽略过的资料关联。这些记录不能恢复。
+          {count(usage.data.tasks)} 个任务、{count(usage.data.bookmarks)} 个书签、
+          {count(usage.data.reviews)} 条确认或忽略过的资料关联。这些记录不能恢复。
         </p>
       )}
       <p className="cap">磁盘上的文件不会改动。</p>
