@@ -10,7 +10,7 @@ import { once } from 'node:events'
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { control, until } from './app.mjs'
+import { control, readWindow, SLOW_START, until } from './app.mjs'
 
 const bundle = join(import.meta.dirname, '../../src-tauri/target/release/bundle/nsis')
 const installed = join(process.env.LOCALAPPDATA, 'DevDock')
@@ -40,9 +40,15 @@ try {
     stdio: 'ignore',
   })
   const exited = once(child, 'exit')
-  // 界面载入之后才会打开数据文件。
-  await until('数据文件', () => existsSync(join(data, 'devdock.sqlite3')))
   await until('窗口', () => control(child.pid, 'visible') === 'True')
+  let text = ''
+  const home = () => {
+    text = readWindow(child.pid)
+    return text.includes('打开样例')
+  }
+  const seen = await until('首页', home, SLOW_START).catch(error => error)
+  console.log(`界面上有首页：${seen}\n${text}`)
+  ok(existsSync(join(data, 'devdock.sqlite3')), '没有建立数据文件')
   equal(child.exitCode, null, '程序自己退出了')
   control(child.pid, 'close')
   const [code] = await exited

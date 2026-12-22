@@ -300,6 +300,18 @@ const ACTIONS = {
   // 不用 taskkill：它会发给进程的每个顶层窗口，连同界面框架内部的隐藏窗口一起关掉。
   close: `if (-not $user32::PostMessage($window, 0x10, [IntPtr]::Zero, [IntPtr]::Zero)) { throw 'not posted' }`,
   visible: '$user32::IsWindowVisible($window)',
+  // 通过系统的辅助功能接口读出界面上的文字，和读屏软件看到的一样。
+  text: `
+Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+$root = [Windows.Automation.AutomationElement]::FromHandle($window)
+$inside = [Windows.Automation.TreeScope]::Descendants
+$names = $root.FindAll($inside, [Windows.Automation.Condition]::TrueCondition).Current.Name
+[Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($names -join "\`n"))`,
+}
+
+/** 界面上的文字。正式版没有调试端口，只能这样看。 */
+export function readWindow(pid) {
+  return Buffer.from(control(pid, 'text'), 'base64').toString()
 }
 
 /** 按标题和进程号找到主窗口，返回操作的输出。 */
