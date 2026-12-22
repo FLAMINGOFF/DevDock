@@ -222,19 +222,22 @@ export function changes(worktreeId: string, files: Partial<LocalFile>[] = []): L
     unstaged: null,
     untracked: false,
     conflicted: false,
+    folder: false,
     ...file,
   }))
+  const known = all.filter(file => !file.folder)
   return {
     worktreeId,
     head: oid('b'),
     branch: 'main',
     checkedMs: NOW,
     summary: {
-      files: all.length,
-      staged: all.filter(file => file.staged).length,
-      unstaged: all.filter(file => file.unstaged).length,
-      untracked: all.filter(file => file.untracked).length,
-      conflicted: all.filter(file => file.conflicted).length,
+      files: known.length,
+      staged: known.filter(file => file.staged).length,
+      unstaged: known.filter(file => file.unstaged).length,
+      untracked: known.filter(file => file.untracked).length,
+      conflicted: known.filter(file => file.conflicted).length,
+      untrackedFolders: all.length - known.length,
     },
     files: all,
     truncated: false,

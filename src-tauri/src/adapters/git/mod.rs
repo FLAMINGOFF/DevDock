@@ -102,15 +102,24 @@ pub struct WorktreeStatus {
     pub files: Vec<StatusEntry>,
 }
 
+/// 每个路径一条。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StatusEntry {
-    /// 相对工作树根，`/` 分隔。未跟踪目录以 `/` 结尾。
+    /// 相对工作树根，`/` 分隔。
     pub path: String,
     pub old_path: Option<String>,
     pub staged: Option<ChangeKind>,
     pub unstaged: Option<ChangeKind>,
+    /// 从索引移除、又留在磁盘上的文件，同时是暂存的删除和未跟踪。
     pub untracked: bool,
     pub conflicted: bool,
+}
+
+impl StatusEntry {
+    /// 没有逐个列出文件的未跟踪目录，路径以 `/` 结尾。里面是另一个仓库，或者文件太多。
+    pub fn is_folder(&self) -> bool {
+        self.path.ends_with('/')
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]

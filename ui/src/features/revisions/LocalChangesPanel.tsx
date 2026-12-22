@@ -75,10 +75,21 @@ export function LocalChangesPanel({ view, tree }: { view: ProjectView; tree: Wor
           <Row key={file.path} file={file} change={file.unstaged} target={target(file.path)} />
         )}
       </Section>
-      <Section title="未跟踪" note="只列出路径" files={files.filter(file => file.untracked)}>
+      <Section
+        title="未跟踪"
+        note="只列出路径"
+        files={files.filter(file => file.untracked && !file.folder)}
+      >
         {file => <Row key={file.path} file={file} target={target(file.path)} />}
       </Section>
-      {data?.truncated && <p className="cap">改动较多，只列出前 {count(files.length)} 个文件。</p>}
+      <Section
+        title="未跟踪的目录"
+        note="里面的文件没有逐个列出，数量不清楚"
+        files={files.filter(file => file.untracked && file.folder)}
+      >
+        {file => <Row key={file.path} file={file} target={target(file.path)} />}
+      </Section>
+      {data?.truncated && <p className="cap">改动较多，只列出前 {count(files.length)} 项。</p>}
     </section>
   )
 }
@@ -105,8 +116,9 @@ function Section(props: {
 function Row(props: { file: LocalFile; change?: LocalChange | null; target: OpenTarget }) {
   const { file, change, target } = props
   const open = useOpen()
-  // 已经删除的文件没有可以定位的位置。
-  const present = file.unstaged?.kind !== 'deleted' && file.staged?.kind !== 'deleted'
+  // 已经删除的文件没有可以定位的位置。从暂存区移除、但还留在磁盘上的文件同时是未跟踪的。
+  const deleted = file.unstaged?.kind === 'deleted' || file.staged?.kind === 'deleted'
+  const present = file.untracked || !deleted
   return (
     <li className="row">
       {change && <Tag>{KINDS[change.kind]}</Tag>}
@@ -122,7 +134,7 @@ function Row(props: { file: LocalFile; change?: LocalChange | null; target: Open
           onClick={() => open(target, 'reveal')}
         />
       )}
-      {present && (
+      {present && !file.folder && (
         <IconButton
           label={`用编辑器打开 ${file.path}`}
           icon="code"

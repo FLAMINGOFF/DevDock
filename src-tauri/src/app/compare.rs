@@ -90,11 +90,11 @@ pub struct LocalChanges {
     pub checked_ms: i64,
     pub summary: LocalSummary,
     pub files: Vec<LocalFile>,
-    /// 文件太多，只列出了前一部分。
+    /// 条目太多，只列出了前一部分。
     pub truncated: bool,
 }
 
-/// 同一个文件可以同时出现在暂存与未暂存里，`files` 按路径去重。
+/// 同一个文件可以同时出现在暂存、未暂存和未跟踪里，`files` 按路径去重。
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct LocalSummary {
@@ -103,6 +103,8 @@ pub struct LocalSummary {
     pub unstaged: usize,
     pub untracked: usize,
     pub conflicted: usize,
+    /// 没有逐个列出文件的未跟踪目录。里面有多少文件不清楚，所以不计入前面各项。
+    pub untracked_folders: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
@@ -114,6 +116,8 @@ pub struct LocalFile {
     pub unstaged: Option<LocalChange>,
     pub untracked: bool,
     pub conflicted: bool,
+    /// 这是一个目录，里面的文件没有逐个列出。
+    pub folder: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
@@ -368,7 +372,12 @@ fn local_changes(
     lines: Option<&LineCounts>,
 ) -> LocalChanges {
     let mut summary = LocalSummary::default();
+    let total = status.files.len();
     for file in &status.files {
+        if file.is_folder() {
+            summary.untracked_folders += 1;
+            continue;
+        }
         summary.files += 1;
         summary.staged += usize::from(file.staged.is_some());
         summary.unstaged += usize::from(file.unstaged.is_some());
@@ -387,6 +396,7 @@ fn local_changes(
             .into_iter()
             .take(MAX_LOCAL_FILES)
             .map(|file| LocalFile {
+                folder: file.is_folder(),
                 staged: change(file.staged, &lines.staged, &file.path),
                 unstaged: change(file.unstaged, &lines.unstaged, &file.path),
                 path: file.path,
@@ -401,7 +411,7 @@ fn local_changes(
         head: status.head,
         branch: status.branch,
         checked_ms,
-        truncated: files.len() < summary.files,
+        truncated: files.len() < total,
         summary,
         files,
     }

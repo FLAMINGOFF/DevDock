@@ -119,6 +119,54 @@ test('暂存与未暂存分开列出，已删除的文件不能定位', async ()
   ])
 })
 
+test('从暂存区移除、但还留在磁盘上的文件，两组里都列出并能定位', async () => {
+  const desk = new Desk()
+  const kept = {
+    path: '保留.go',
+    staged: { kind: 'deleted', lines: { added: 0, deleted: 4 } },
+    untracked: true,
+  } as const
+  desk.on('worktree_status', ({ worktreeId }) => changes(worktreeId, [kept]))
+  desk.on('local_changes', ({ worktreeId }) => changes(worktreeId, [kept]))
+  desk.on('open_target', () => null)
+  const user = await open(desk, '本地改动')
+  expect(await screen.findByRole('heading', { name: /^已暂存 1/ })).toBeVisible()
+  expect(screen.getByRole('heading', { name: /^未跟踪 1/ })).toBeVisible()
+  // 是同一个文件，只算一处改动。
+  expect(screen.getByRole('button', { name: '本地改动1' })).toBeVisible()
+  const reveal = screen.getAllByRole('button', { name: '在文件管理器中显示 保留.go' })
+  expect(reveal).toHaveLength(2)
+  for (const button of reveal) await user.click(button)
+  expect(desk.got('open_target').map(({ target, action }) => [target.file, action])).toEqual([
+    ['保留.go', 'reveal'],
+    ['保留.go', 'reveal'],
+  ])
+})
+
+test('没有逐个列出的目录单独成组，总数只说至少有多少', async () => {
+  const desk = new Desk()
+  const vendor = { path: 'vendor/', untracked: true, folder: true }
+  const file = { path: '新.go', untracked: true }
+  let files: { path: string; untracked: boolean }[] = [vendor, file]
+  desk.on('worktree_status', ({ worktreeId }) => changes(worktreeId, files))
+  desk.on('local_changes', ({ worktreeId }) => changes(worktreeId, files))
+  await open(desk, '本地改动')
+  expect(await screen.findByRole('heading', { name: /^未跟踪 1/ })).toBeVisible()
+  expect(screen.getByRole('heading', { name: /^未跟踪的目录 1/ })).toBeVisible()
+  expect(screen.getByRole('button', { name: '本地改动2+' })).toBeVisible()
+  expect(screen.getByRole('button', { name: '在文件管理器中显示 vendor/' })).toBeVisible()
+  expect(screen.queryByRole('button', { name: '用编辑器打开 vendor/' })).toBeNull()
+
+  // 只有这样的目录时，也不能说没有改动。
+  files = [vendor]
+  await desk.tell({ kind: 'worktree', projectId: 'harbor', worktreeId: 'main-tree' })
+  expect(await screen.findByRole('button', { name: '本地改动1+' })).toBeVisible()
+  await waitFor(() => expect(screen.queryByRole('heading', { name: /^未跟踪 1/ })).toBeNull())
+  // 工作树列表和本页标题旁各有一处。
+  expect(screen.getAllByText('未跟踪目录 1')).toHaveLength(2)
+  expect(screen.queryByText('无改动')).toBeNull()
+})
+
 test('编号有歧义时先由用户选定提交，再用于比较', async () => {
   const desk = new Desk()
   desk.on('compare_revisions', () => comparison())

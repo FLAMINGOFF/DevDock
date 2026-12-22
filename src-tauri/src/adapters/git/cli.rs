@@ -34,6 +34,8 @@ const NULL_DEVICE: &str = if cfg!(windows) { "NUL" } else { "/dev/null" };
 pub struct GitLimits {
     pub timeout: Duration,
     pub output_bytes: usize,
+    /// 逐个列出未跟踪文件时的上限，大约五万个。超过之后只列目录。
+    pub untracked_bytes: usize,
     pub concurrency: usize,
 }
 
@@ -42,6 +44,7 @@ impl Default for GitLimits {
         Self {
             timeout: Duration::from_secs(20),
             output_bytes: 32 * 1024 * 1024,
+            untracked_bytes: 4 * 1024 * 1024,
             concurrency: 2,
         }
     }
@@ -86,7 +89,26 @@ impl GitCli {
         input: Option<Vec<u8>>,
     ) -> GitResult<Vec<u8>> {
         self.version().await?;
-        self.run(Some(dir), args, input).await
+        let limit = self.limits.output_bytes;
+        self.run(Some(dir), args, input, limit).await
+    }
+
+    /// `untracked` 决定未跟踪的内容逐个文件列出，还是只列目录。
+    async fn query_status(&self, dir: &Path, untracked: &str, limit: usize) -> GitResult<Vec<u8>> {
+        self.version().await?;
+        let untracked = format!("--untracked-files={untracked}");
+        let args = [
+            "--no-optional-locks",
+            "status",
+            "--porcelain=v2",
+            "--branch",
+            "--no-ahead-behind",
+            &untracked,
+            "--ignore-submodules=none",
+            "--find-renames",
+            "-z",
+        ];
+        self.run(Some(dir), &args, None, limit).await
     }
 
     async fn run<S: AsRef<OsStr>>(
@@ -94,6 +116,7 @@ impl GitCli {
         dir: Option<&Path>,
         args: &[S],
         input: Option<Vec<u8>>,
+        limit: usize,
     ) -> GitResult<Vec<u8>> {
         let program = self.program.as_ref().ok_or(GitError::Missing)?;
         let _slot = self.slots.acquire().await.map_err(|_| GitError::Timeout)?;
@@ -132,7 +155,7 @@ impl GitCli {
             };
             let ((), output, errors) = tokio::try_join!(
                 feed,
-                read_capped(stdout, self.limits.output_bytes),
+                read_capped(stdout, limit),
                 read_head(stderr, 16 * 1024),
             )?;
             let status = child
@@ -256,7 +279,8 @@ impl GitReader for GitCli {
         let found = *self
             .version
             .get_or_try_init(|| async {
-                parse::version(&self.run(None, &["version"], None).await?)
+                let limit = self.limits.output_bytes;
+                parse::version(&self.run(None, &["version"], None, limit).await?)
             })
             .await?;
         if found < MIN_VERSION {
@@ -309,22 +333,15 @@ impl GitReader for GitCli {
     }
 
     async fn status(&self, dir: &Path) -> GitResult<WorktreeStatus> {
-        let output = self
-            .query(
-                dir,
-                &[
-                    "--no-optional-locks",
-                    "status",
-                    "--porcelain=v2",
-                    "--branch",
-                    "--no-ahead-behind",
-                    "--untracked-files=normal",
-                    "--ignore-submodules=none",
-                    "--find-renames",
-                    "-z",
-                ],
-            )
-            .await?;
+        let listed = self.query_status(dir, "all", self.limits.untracked_bytes);
+        let output = match listed.await {
+            // 忘了忽略的依赖或构建目录里可能有几十万个文件。只列目录仍然能看到其余的改动。
+            Err(GitError::TooLarge | GitError::Timeout) => {
+                self.query_status(dir, "normal", self.limits.output_bytes)
+                    .await?
+            }
+            listed => listed?,
+        };
         parse::status(&output)
     }
 

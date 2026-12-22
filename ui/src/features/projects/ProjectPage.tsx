@@ -250,9 +250,18 @@ function active(view: ProjectView): number {
 
 function ChangedFiles({ view, tree }: { view: ProjectView; tree: WorktreeView }) {
   const status = useWorktreeStatus(view.project.id, tree)
-  return <Badge value={status.data?.summary.files ?? 0} />
+  if (!status.data) return null
+  const { files, untrackedFolders } = status.data.summary
+  // 没有逐个列出的目录，里面至少有一个文件。
+  return <Badge value={files + untrackedFolders} atLeast={untrackedFolders > 0} />
 }
 
-function Badge({ value }: { value: number }) {
-  return value > 0 ? <span className="badge">{count(value)}</span> : null
+function Badge({ value, atLeast }: { value: number; atLeast?: boolean }) {
+  if (value === 0) return null
+  return (
+    <span className="badge">
+      {count(value)}
+      {atLeast && '+'}
+    </span>
+  )
 }

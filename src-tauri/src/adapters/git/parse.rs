@@ -1,5 +1,6 @@
 //! 解析 Git 的机器可读输出。全部使用 `-z`，路径中的空格、中文和换行都不需要转义。
 
+use std::collections::HashMap;
 use std::path::PathBuf;
 
 use super::{
@@ -72,9 +73,13 @@ pub fn native_path(text: &str) -> PathBuf {
     }
 }
 
+/// 每个路径只留一条。`git rm --cached` 之后仍在磁盘上的文件，Git 会先后列为暂存的删除和未跟踪，
+/// 这里合成一条，同时保留两种状态。
 pub fn status(output: &[u8]) -> GitResult<WorktreeStatus> {
     const BAD: GitError = GitError::Unexpected("工作树状态");
     let mut result = WorktreeStatus::default();
+    // 按原始字节比较，不受无法显示的字符影响。未跟踪的总是列在最后。
+    let mut removed: HashMap<&[u8], usize> = HashMap::new();
     let mut fields = output.split(|byte| *byte == 0);
     while let Some(field) = fields.next() {
         if field.is_empty() {
@@ -93,7 +98,12 @@ pub fn status(output: &[u8]) -> GitResult<WorktreeStatus> {
             // 1 XY sub mH mI mW hH hI path
             "1" => {
                 let path = rest.splitn(8, ' ').nth(7).ok_or(BAD)?;
-                result.files.push(tracked(rest, path, None)?);
+                let entry = tracked(rest, path, None)?;
+                if entry.staged == Some(ChangeKind::Deleted) {
+                    let raw = field.splitn(9, |byte| *byte == b' ').nth(8).ok_or(BAD)?;
+                    removed.insert(raw, result.files.len());
+                }
+                result.files.push(entry);
             }
             // 2 XY sub mH mI mW hH hI Xscore path NUL origPath
             "2" => {
@@ -110,10 +120,13 @@ pub fn status(output: &[u8]) -> GitResult<WorktreeStatus> {
                     ..blank(path)
                 });
             }
-            "?" => result.files.push(StatusEntry {
-                untracked: true,
-                ..blank(rest)
-            }),
+            "?" => match removed.get(&field[2..]) {
+                Some(&index) => result.files[index].untracked = true,
+                None => result.files.push(StatusEntry {
+                    untracked: true,
+                    ..blank(rest)
+                }),
+            },
             _ => {}
         }
     }
@@ -285,12 +298,12 @@ mod tests {
              1 MM N... 100644 100644 100644 {A} {A} 含 空格.txt|\
              2 R. N... 100644 100644 100644 {A} {A} R100 新.txt|旧 名.txt|\
              u UU N... 100644 100644 100644 100644 {A} {A} {A} 冲突.txt|\
-             ? 新目录/|"
+             ? 新目录/一.txt|? 别的仓库/|"
         ));
         let found = status(&output).unwrap();
         assert_eq!(found.head, Oid::parse(A));
         assert_eq!(found.branch.as_deref(), Some("main"));
-        let [both, renamed, conflict, untracked] = found.files.as_slice() else {
+        let [both, renamed, conflict, untracked, folder] = found.files.as_slice() else {
             panic!("{:?}", found.files);
         };
         assert_eq!(both.path, "含 空格.txt");
@@ -300,7 +313,39 @@ mod tests {
         assert_eq!(renamed.old_path.as_deref(), Some("旧 名.txt"));
         assert_eq!(renamed.unstaged, None);
         assert!(conflict.conflicted && conflict.path == "冲突.txt");
-        assert!(untracked.untracked && untracked.path == "新目录/");
+        assert!(untracked.untracked && untracked.path == "新目录/一.txt");
+        assert!(!untracked.is_folder());
+        assert!(folder.untracked && folder.is_folder());
+    }
+
+    #[test]
+    fn a_file_dropped_from_the_index_but_kept_on_disk_is_one_path() {
+        // 文件名里的空格不影响对照，含非法字节的名称也不会互相混淆。
+        let line = |code: &str, name: &[u8]| {
+            let mut line = format!("1 {code} N... 100644 000000 000000 {A} {A} ").into_bytes();
+            line.extend(name);
+            line.push(0);
+            line
+        };
+        let mut output = line("D.", b"kept file.txt");
+        output.extend(line("D.", b"gone.txt"));
+        output.extend(line("D.", b"bad\xff"));
+        output.extend(b"? bad\xfe\0? kept file.txt\0");
+        let found = status(&output).unwrap();
+        let states: Vec<_> = found
+            .files
+            .iter()
+            .map(|file| (file.path.as_str(), file.staged.is_some(), file.untracked))
+            .collect();
+        assert_eq!(
+            states,
+            [
+                ("kept file.txt", true, true),
+                ("gone.txt", true, false),
+                ("bad\u{fffd}", true, false),
+                ("bad\u{fffd}", false, true),
+            ]
+        );
     }
 
     #[test]

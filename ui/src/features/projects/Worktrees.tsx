@@ -140,7 +140,7 @@ function Status({ view, tree }: { view: ProjectView; tree: WorktreeView }) {
 
 /** 同一个文件可以同时有暂存和未暂存的修改，所以各项之和可能大于文件数。 */
 export function Summary({ summary }: { summary: LocalSummary }) {
-  if (summary.files === 0) {
+  if (summary.files + summary.untrackedFolders === 0) {
     return (
       <Tag tone="yes">
         <Icon name="check" />
@@ -154,6 +154,11 @@ export function Summary({ summary }: { summary: LocalSummary }) {
       {summary.staged > 0 && <span>暂存 {count(summary.staged)}</span>}
       {summary.unstaged > 0 && <span>未暂存 {count(summary.unstaged)}</span>}
       {summary.untracked > 0 && <span>未跟踪 {count(summary.untracked)}</span>}
+      {summary.untrackedFolders > 0 && (
+        <span title="里面的文件没有逐个列出，数量不清楚">
+          未跟踪目录 {count(summary.untrackedFolders)}
+        </span>
+      )}
     </span>
   )
 }

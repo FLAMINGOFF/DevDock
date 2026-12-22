@@ -168,16 +168,24 @@ lines: LineCount | null, };
  */
 export type LocalChanges = { worktreeId: WorktreeId, head: Oid | null, branch: string | null, checkedMs: number, summary: LocalSummary, files: Array<LocalFile>,
 /**
- * 文件太多，只列出了前一部分。
+ * 条目太多，只列出了前一部分。
  */
 truncated: boolean, };
 
-export type LocalFile = { path: string, oldPath: string | null, staged: LocalChange | null, unstaged: LocalChange | null, untracked: boolean, conflicted: boolean, };
+export type LocalFile = { path: string, oldPath: string | null, staged: LocalChange | null, unstaged: LocalChange | null, untracked: boolean, conflicted: boolean,
+/**
+ * 这是一个目录，里面的文件没有逐个列出。
+ */
+folder: boolean, };
 
 /**
- * 同一个文件可以同时出现在暂存与未暂存里，`files` 按路径去重。
+ * 同一个文件可以同时出现在暂存、未暂存和未跟踪里，`files` 按路径去重。
  */
-export type LocalSummary = { files: number, staged: number, unstaged: number, untracked: number, conflicted: number, };
+export type LocalSummary = { files: number, staged: number, unstaged: number, untracked: number, conflicted: number,
+/**
+ * 没有逐个列出文件的未跟踪目录。里面有多少文件不清楚，所以不计入前面各项。
+ */
+untrackedFolders: number, };
 
 /**
  * 从某个序号之后读到的一批输出。
