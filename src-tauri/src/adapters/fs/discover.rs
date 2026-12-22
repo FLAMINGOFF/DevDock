@@ -420,11 +420,11 @@ fn skip_reason(name: &str, entry: &DirEntry, link: bool) -> Option<SkipReason> {
 #[cfg(windows)]
 fn has_hidden_attribute(entry: &DirEntry) -> bool {
     use std::os::windows::fs::MetadataExt;
+    // 不看系统属性。换过图标的目录可能带着它，在资源管理器里仍然看得见。
     const HIDDEN: u32 = 0x2;
-    const SYSTEM: u32 = 0x4;
     entry
         .metadata()
-        .is_ok_and(|meta| meta.file_attributes() & (HIDDEN | SYSTEM) != 0)
+        .is_ok_and(|meta| meta.file_attributes() & HIDDEN != 0)
 }
 
 #[cfg(not(windows))]

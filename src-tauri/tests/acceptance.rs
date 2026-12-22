@@ -269,6 +269,25 @@ async fn g3_unusual_names_links_and_nesting_are_bounded() {
     assert!(link.display_path.ends_with(&folder), "保留路径原貌");
 }
 
+/// 换过图标的目录可能带着系统属性，但没有藏起来。
+#[cfg(windows)]
+#[tokio::test]
+async fn g3_only_folders_marked_hidden_are_skipped() {
+    let bench = Bench::new();
+    for (name, attribute) in [("藏起来的", "+h"), ("换过图标的", "+s")] {
+        let dir = bench.folder(name, &["go.mod"]);
+        let mut command = std::process::Command::new("attrib");
+        assert!(command.arg(attribute).arg(dir).status().unwrap().success());
+    }
+    let app = bench.open();
+    let root = add_root(&app, &bench.work()).await;
+    let report = scan(&app, &root).await;
+    let projects: Vec<_> = report.projects.iter().map(|it| it.rel.as_str()).collect();
+    assert_eq!(projects, ["换过图标的"]);
+    let skipped: Vec<_> = report.skipped.iter().map(|it| it.rel.as_str()).collect();
+    assert_eq!(skipped, ["藏起来的"]);
+}
+
 #[tokio::test]
 async fn g3_worktrees_outside_the_root_are_only_mentioned() {
     let bench = Bench::new();
