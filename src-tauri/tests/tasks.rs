@@ -278,7 +278,8 @@ async fn nothing_runs_until_the_preview_is_confirmed() {
     assert_eq!(preview.args[2], format!("127.0.0.1:{port}"));
     assert_eq!(preview.cwd, harbor.project.key.as_str());
     let program = preview.program.unwrap();
-    assert!(Path::new(&program.path).is_absolute() && program.path.ends_with("harbor.exe"));
+    let installed = harbor.project.key.child("bin").child("harbor.exe");
+    assert_eq!(program.path, installed.as_str());
     assert!(program.modified_ms.is_some());
     assert!(
         preview

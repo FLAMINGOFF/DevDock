@@ -3,6 +3,7 @@
 use std::path::Path;
 
 use super::access::{containing, require_git, verify_in_roots};
+use super::open::within;
 use super::updates::Change;
 use super::{App, blocking};
 use crate::adapters::fs::{self, discover};
@@ -179,8 +180,7 @@ fn lexically_inside(root: &Root, key: &PathKey) -> bool {
 pub(super) fn display_under(root: &Root, key: &PathKey) -> String {
     match root.key.relative(key) {
         Some(rel) if !rel.is_empty() => {
-            let mut path = Path::new(&root.display_path).to_path_buf();
-            path.extend(rel.split('/'));
+            let path = within(Path::new(&root.display_path), &rel);
             path.to_string_lossy().into_owned()
         }
         Some(_) => root.display_path.clone(),

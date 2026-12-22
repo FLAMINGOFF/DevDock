@@ -12,7 +12,7 @@ use serde::Serialize;
 use ts_rs::TS;
 
 use super::access::verify_in_roots;
-use super::open::file_in;
+use super::open::{file_in, within};
 use super::run::{RunView, Runs};
 use super::{App, blocking};
 use crate::adapters::process::{Launch, LaunchError};
@@ -186,7 +186,7 @@ impl App {
         });
         let shown_cwd = match &task.spec.cwd[..] {
             "." => key.as_path().to_path_buf(),
-            cwd => key.as_path().join(cwd),
+            cwd => within(key.as_path(), cwd),
         };
         let preview = RunPreview {
             plan_id: None,

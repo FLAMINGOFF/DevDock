@@ -96,7 +96,7 @@ pub(super) async fn file_in(dir: PathBuf, relative: &str) -> AppResult<PathBuf> 
     if relative.trim().is_empty() || !plain || (cfg!(windows) && relative.contains(odd)) {
         return Err(AppError::invalid("文件位置无效。"));
     }
-    let wanted = dir.join(written);
+    let wanted = within(&dir, relative);
     blocking(move || {
         let actual = std::fs::canonicalize(&wanted).map_err(|error| {
             AppError::new(
@@ -114,4 +114,11 @@ pub(super) async fn file_in(dir: PathBuf, relative: &str) -> AppResult<PathBuf> 
         Ok(wanted)
     })
     .await
+}
+
+/// 从 `dir` 起逐级进入 `relative`。一次接上的话，Windows 上得到的路径会夹杂 `/`。
+pub(super) fn within(dir: &Path, relative: &str) -> PathBuf {
+    let mut path = dir.to_path_buf();
+    path.extend(Path::new(relative));
+    path
 }
