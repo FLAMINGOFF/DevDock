@@ -24,7 +24,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        mode: [reveal, tray, taskbar-1, taskbar-2, taskbar-3, taskbar-4]
+        mode: [tray, dialog-1, dialog-2, mutant]
     runs-on: windows-latest
     timeout-minutes: 15
     steps:
@@ -37,23 +37,40 @@ jobs:
           rustup toolchain install ${{ env.RUST_VERSION }} --profile minimal
           rustup default ${{ env.RUST_VERSION }}
       - run: npm ci
-      - run: |
-          node node_modules/@tauri-apps/cli/tauri.js build --debug --no-bundle
-          Copy-Item src-tauri/target/debug/devdock.exe src-tauri/target/debug/after.exe
-      # 启动之后不再设一次图标，作为对照。
-      - if: startsWith(matrix.mode, 'taskbar')
+      # 去掉对接连两次请求的处理，端到端测试应当失败。
+      - if: matrix.mode == 'mutant'
         run: |
-          $code = Get-Content -Raw src-tauri/src/main.rs
-          $changed = $code.Replace('window.set_icon(icon.clone())?;', 'let _ = (icon, &window);')
+          $code = Get-Content -Raw src-tauri/src/exit.rs
+          $changed = $code.Replace('let Ok(_asking) = self.asking.try_lock() else {', 'let _ = &self.asking; if std::hint::black_box(false) {')
           if ($changed -eq $code) { throw 'not changed' }
-          $changed | Set-Content src-tauri/src/main.rs
-          node node_modules/@tauri-apps/cli/tauri.js build --debug --no-bundle
-          Copy-Item src-tauri/target/debug/devdock.exe src-tauri/target/debug/before.exe
-          Copy-Item src-tauri/target/debug/after.exe src-tauri/target/debug/devdock.exe
+          $changed | Set-Content src-tauri/src/exit.rs
+      - run: node node_modules/@tauri-apps/cli/tauri.js build --debug --no-bundle
       - run: cargo build --locked --manifest-path src-tauri/Cargo.toml --example scan --bin harbor-demo
       - run: |
           .github/webdriver.ps1
           New-Item -ItemType Directory C:\dev
+      - if: matrix.mode != 'mutant'
+        run: node tests/desktop/look.mjs ${{ matrix.mode }}
+        env:
+          TEMP: C:\dev
+          TMP: C:\dev
+      - if: matrix.mode == 'mutant'
+        run: |
+          node --test --test-force-exit tests/desktop/tasks.test.mjs
+          "exit code $LASTEXITCODE"
+          exit 0
+
+  reveal:
+    name: 界面截图 · ${{ matrix.mode }}
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [reveal-1, reveal-2]
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - run: New-Item -ItemType Directory C:\dev
       - run: node tests/desktop/look.mjs ${{ matrix.mode }}
         env:
           TEMP: C:\dev

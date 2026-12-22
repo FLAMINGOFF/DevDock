@@ -116,6 +116,35 @@ public static class Look
         Thread.Sleep(300);
     }
 
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode)] static extern IntPtr ILCreateFromPathW(string path);
+    [DllImport("shell32.dll")] static extern void ILFree(IntPtr item);
+    [DllImport("shell32.dll")] static extern IntPtr ILFindLastID(IntPtr item);
+    [DllImport("shell32.dll")]
+    static extern int SHOpenFolderAndSelectItems(IntPtr folder, uint count, IntPtr[] items, uint flags);
+
+    /// Reports the result and the duration of each call.
+    public static string Reveal(string path, bool child, int times)
+    {
+        var report = "";
+        var thread = new Thread(() =>
+        {
+            var folder = ILCreateFromPathW(Path.GetDirectoryName(path));
+            var item = ILCreateFromPathW(path);
+            for (var i = 0; i < times; i++)
+            {
+                var clock = Stopwatch.StartNew();
+                var code = SHOpenFolderAndSelectItems(folder, 1, new[] { child ? ILFindLastID(item) : item }, 0);
+                report += " 0x" + code.ToString("x") + " in " + clock.ElapsedMilliseconds + " ms";
+            }
+            ILFree(item);
+            ILFree(folder);
+        });
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        thread.Join();
+        return report;
+    }
+
     public static void Close(IntPtr window) { PostMessage(window, 0x10, IntPtr.Zero, IntPtr.Zero); }
 
     public static void Write(IntPtr window, string text) { SetText(window, 0x0C, IntPtr.Zero, text); }
