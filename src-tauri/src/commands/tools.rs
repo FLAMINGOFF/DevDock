@@ -12,7 +12,7 @@ use crate::dialogs;
 
 type Shared<'a> = State<'a, Desk>;
 
-/// 留给资源管理器列出一个目录的时间。实测在打开后 0.4 秒以内列完。
+/// 留给资源管理器列出一个目录的时间。实测两万个文件的目录也在 0.4 秒以内列完。
 #[cfg(windows)]
 const LISTING: std::time::Duration = std::time::Duration::from_millis(500);
 
