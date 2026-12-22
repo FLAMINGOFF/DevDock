@@ -122,13 +122,13 @@ async fn g1_seven_folder_sample_is_grouped_as_designed() {
     }
     let report = scan(&app, &project.root_id).await;
     assert_eq!(report.projects.len(), 3, "登记过的目录按项目列出");
-    let (materials, plain): (Vec<_>, Vec<_>) = report
-        .folders
-        .iter()
-        .partition(|folder| !folder.material_of.is_empty());
-    assert_eq!(materials.len(), 6);
-    let plain: Vec<_> = plain.iter().map(|folder| folder.rel.as_str()).collect();
-    assert_eq!(plain, ["FieldNotes/output"], "不再重复列为可登记的目录");
+    assert_eq!(report.folders.len(), 6, "只剩六个资料目录");
+    assert!(
+        report
+            .folders
+            .iter()
+            .all(|folder| !folder.material_of.is_empty())
+    );
 }
 
 #[tokio::test]
@@ -357,6 +357,7 @@ async fn g4_missing_git_keeps_everything_else_working() {
     let bench = Bench::new();
     bench.repo("App").commit("一", &[("a.txt", "1\n")]);
     bench.folder("笔记", &["想法.md"]);
+    bench.folder("笔记/旧稿", &["草稿.md"]);
     let app = bench.open_with(no_git());
     let root = add_root(&app, &bench.work()).await;
     let report = scan(&app, &root).await;
@@ -369,9 +370,14 @@ async fn g4_missing_git_keeps_everything_else_working() {
     assert_eq!(report.completeness, Completeness::Partial);
     assert_eq!(report.issues[0].code, ErrorCode::GitMissing);
 
+    assert_eq!(report.folders.len(), 2);
+
     let plain = app.register_folder(&root, "笔记").await.unwrap();
     assert_eq!(plain.name, "笔记");
     assert_eq!(app.projects().await.unwrap().len(), 2);
+    let report = scan(&app, &root).await;
+    assert_eq!(report.projects.len(), 2);
+    assert!(report.folders.is_empty(), "已登记项目里的目录不再单独列出");
 }
 
 #[tokio::test]

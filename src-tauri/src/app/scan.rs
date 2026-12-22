@@ -196,15 +196,20 @@ struct Running<'a> {
 
 impl<'a> Running<'a> {
     fn begin(app: &'a App, root: &RootId) -> Self {
-        let ticket = app.scans.begin(root);
-        app.updates.publish(Change::Scan {
-            root_id: root.clone(),
-        });
-        Self {
+        let running = Self {
             app,
             root: root.clone(),
-            ticket,
-        }
+            ticket: app.scans.begin(root),
+        };
+        running.announce();
+        running
+    }
+
+    fn announce(&self) {
+        self.app.updates.publish(Change::Scan {
+            root_id: self.root.clone(),
+            running: self.app.scans.is_running(&self.root),
+        });
     }
 }
 
@@ -213,9 +218,7 @@ impl Drop for Running<'_> {
         self.app.scans.finish(&self.root, &self.ticket);
         // 中途出错时，已核实的部分也写进了数据库。
         self.app.updates.publish(Change::Catalog);
-        self.app.updates.publish(Change::Scan {
-            root_id: self.root.clone(),
-        });
+        self.announce();
     }
 }
 
@@ -344,6 +347,7 @@ impl App {
             // 手工登记过的普通目录算作项目，其余才列为可登记的目录。
             match known.at(&folder.key) {
                 Some(project) => projects.push(ScannedProject::new(project, folder.rel, vec![])),
+                None if known.covers(root, &folder.key) => {}
                 None => folders.push(ScannedFolder {
                     material_of: known
                         .material_of
@@ -518,6 +522,13 @@ struct Known {
 impl Known {
     fn at(&self, key: &PathKey) -> Option<&Project> {
         self.projects.iter().find(|project| &project.key == key)
+    }
+
+    /// 位于某个已登记的项目里面，不需要再单独登记。整个工作区登记为项目时，里面的目录仍然列出。
+    fn covers(&self, root: &Root, key: &PathKey) -> bool {
+        self.projects
+            .iter()
+            .any(|project| project.key != root.key && project.key.contains(key))
     }
 }
 

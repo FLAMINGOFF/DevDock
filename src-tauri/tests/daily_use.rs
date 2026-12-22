@@ -640,6 +640,7 @@ async fn changes_on_disk_show_up_without_a_manual_refresh() {
         change
             == &Change::Scan {
                 root_id: root.clone(),
+                running: false,
             }
     })
     .await;

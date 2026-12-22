@@ -36,8 +36,8 @@ pub enum Change {
         project_id: ProjectId,
         worktree_id: WorktreeId,
     },
-    /// 某个工作区开始或结束扫描。
-    Scan { root_id: RootId },
+    /// 某个工作区开始或结束扫描。结束后，其中各项目的资料和目录状态都可能变了。
+    Scan { root_id: RootId, running: bool },
 }
 
 pub(super) struct Updates {

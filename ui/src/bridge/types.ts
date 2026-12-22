@@ -38,7 +38,7 @@ directory: string, materialId: MaterialId | null,
  */
 material: string | null, file: string | null, head: Oid | null, note: string, savedMs: number, };
 
-export type Change = { "kind": "catalog" } | { "kind": "project", projectId: ProjectId, } | { "kind": "worktree", projectId: ProjectId, worktreeId: WorktreeId, } | { "kind": "scan", rootId: RootId, };
+export type Change = { "kind": "catalog" } | { "kind": "project", projectId: ProjectId, } | { "kind": "worktree", projectId: ProjectId, worktreeId: WorktreeId, } | { "kind": "scan", rootId: RootId, running: boolean, };
 
 export type ChangeKind = "modified" | "typeChanged" | "added" | "deleted" | "renamed" | "copied";
 
