@@ -1,3 +1,4 @@
+import { useEffect } from 'react'
 import { placeOfRun, useNavigation } from '../../app/navigation'
 import { useActiveRuns } from '../../bridge/space'
 import type { BookmarkView, Overview, ProjectCard } from '../../bridge/types'
@@ -14,6 +15,8 @@ import { Welcome } from './Welcome'
 export function HomePage({ overview }: { overview: Overview }) {
   const { roots, projects, bookmarks } = overview
   const add = useAddRoot()
+  // 项目已经可以点击。测量启动时间时读取它，见 tests/desktop/measure.mjs。
+  useEffect(() => void performance.mark('projects'), [])
   if (roots.length === 0) return <Welcome />
   const visible = projects.filter(project => !project.hidden)
   return (

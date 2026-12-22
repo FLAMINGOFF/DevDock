@@ -41,8 +41,9 @@ export async function launch(data) {
     if (windows) {
       // 新版 WebView2 不再接受驱动转交的启动参数，所以先启动程序，再让驱动接到调试端口上。
       const debug = await freePort()
+      const startedMs = Date.now()
       const child = start(program, [], { DEVDOCK_DEBUG_PORT: debug })
-      desktop = { child, debug }
+      desktop = { child, debug, startedMs }
       await until('WebView2 的调试端口', () => {
         if (child.exitCode !== null) throw new Error(`程序已退出，代码 ${child.exitCode}`)
         return debuggable(debug)
@@ -57,10 +58,11 @@ export async function launch(data) {
       capabilities = { 'webkitgtk:browserOptions': { binary: program } }
     }
     await until('WebDriver 就绪', async () => (await request(base, 'GET', '/status')).ready)
+    const startedMs = desktop?.startedMs ?? Date.now()
     const { sessionId } = await request(base, 'POST', '/session', {
       capabilities: { alwaysMatch: capabilities },
     })
-    const app = new App(`${base}/session/${sessionId}`, started.at(-1), desktop)
+    const app = new App(`${base}/session/${sessionId}`, started.at(-1), desktop, startedMs)
     await app.see('DevDock')
     return app
   } catch (error) {
@@ -75,9 +77,12 @@ class App {
   #desktop
   #exited
   #closed = false
+  /** 开始启动程序的时刻。 */
+  startedMs
 
   /** `desktop` 是由测试启动的程序。为空表示程序由驱动启动。 */
-  constructor(session, driver, desktop) {
+  constructor(session, driver, desktop, startedMs) {
+    this.startedMs = startedMs
     this.#session = session
     this.#driver = driver
     this.#desktop = desktop
@@ -180,6 +185,11 @@ class App {
 
   run(script, ...args) {
     return this.#call('POST', '/execute/sync', { script, args })
+  }
+
+  /** 脚本的最后一个参数是回调，以它收到的值作为结果。 */
+  wait(script, ...args) {
+    return this.#call('POST', '/execute/async', { script, args })
   }
 
   async resize(width, height) {
