@@ -34,6 +34,7 @@ pub struct Place {
 pub struct RootUsage {
     pub projects: usize,
     pub bookmarks: usize,
+    pub tasks: usize,
     /// 用户确认或忽略过的资料关联。
     pub reviews: usize,
 }
@@ -120,6 +121,11 @@ impl App {
             projects: projects.len(),
             bookmarks: catalog
                 .bookmarks
+                .iter()
+                .filter(|item| belongs(&item.project_id))
+                .count(),
+            tasks: catalog
+                .tasks
                 .iter()
                 .filter(|item| belongs(&item.project_id))
                 .count(),

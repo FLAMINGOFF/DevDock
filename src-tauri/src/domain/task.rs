@@ -89,6 +89,19 @@ pub enum Ready {
 }
 
 impl TaskSpec {
+    /// 在任务目录里运行、不使用端口的模板。
+    pub fn new(kind: TaskKind, program: Program, args: Vec<String>) -> Self {
+        Self {
+            v: VERSION,
+            kind,
+            program,
+            cwd: ".".into(),
+            args,
+            port: None,
+            ready: None,
+        }
+    }
+
     /// 检查模板自身是否完整。目录、程序是否存在要到预览时才知道。
     pub fn check(&self) -> Result<(), String> {
         if self.v != VERSION {
@@ -147,6 +160,30 @@ impl TaskSpec {
             .map(|arg| arg.replace(PORT, &port))
             .collect()
     }
+
+    /// 写成一行命令，只用于显示。真正启动时直接传递参数数组，不经过这种写法。
+    pub fn command_line(&self, port: Option<u16>) -> String {
+        let program = match &self.program {
+            Program::Tool { name } => name.clone(),
+            Program::Worktree { path } if cfg!(windows) => {
+                format!(r".\{}", path.replace('/', r"\"))
+            }
+            Program::Worktree { path } => format!("./{path}"),
+        };
+        let mut line = quoted(&program);
+        for arg in self.arguments(port) {
+            line.push(' ');
+            line.push_str(&quoted(&arg));
+        }
+        line
+    }
+}
+
+fn quoted(text: &str) -> String {
+    if !text.is_empty() && !text.contains(|c: char| c.is_whitespace() || c == '"') {
+        return text.to_owned();
+    }
+    format!("\"{}\"", text.replace('"', "\\\""))
 }
 
 impl Ready {
@@ -187,6 +224,12 @@ impl Ready {
     pub fn path(&self) -> &str {
         let Self::Http { path, .. } = self;
         path
+    }
+
+    /// 判断是否需要读取响应正文。
+    pub fn needs_body(&self) -> bool {
+        let Self::Http { json_equals, .. } = self;
+        !json_equals.is_empty()
     }
 
     pub fn timeout_ms(&self) -> u64 {
@@ -364,6 +407,19 @@ mod tests {
         assert!(ready.judge(200, br#"{"service":"HarborAPI"}"#).is_err());
         let other = br#"{"service":"Other","status":"ok"}"#;
         assert!(ready.judge(200, other).unwrap_err().contains("service"));
+    }
+
+    #[test]
+    fn the_shown_command_keeps_arguments_apart() {
+        let program = Program::Worktree {
+            path: "bin/my tool".into(),
+        };
+        let args = ["-m", "两 个词", "", "a\"b"].map(String::from);
+        let spec = TaskSpec::new(TaskKind::Once, program, args.into());
+        let shown = spec.command_line(None);
+        let (_, rest) = shown.split_once("my tool").unwrap();
+        assert_eq!(rest, r#"" -m "两 个词" "" "a\"b""#);
+        assert!(harbor().command_line(Some(8081)).ends_with(":8081"));
     }
 
     #[test]

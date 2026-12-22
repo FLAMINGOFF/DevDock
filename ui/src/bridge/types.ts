@@ -16,6 +16,19 @@ export type AppError = { code: ErrorCode, message: string,
  */
 retryable: boolean, context: Record<string, unknown>, };
 
+/**
+ * 暂时不能启动的原因。
+ */
+export type Blocker = { "kind": "running", runId: RunId, } | { "kind": "notBuilt", path: string, } | { "kind": "unknownTool", name: string, 
+/**
+ * 在 PATH 里找到的程序。
+ */
+found: string | null, } | { "kind": "portBusy", port: number, occupant: Occupant, 
+/**
+ * 可以改用的空闲端口。
+ */
+suggestion: number | null, };
+
 export type BookmarkDraft = { 
 /**
  * 更新已有书签时传入它的编号。
@@ -24,7 +37,11 @@ id: BookmarkId | null, projectId: ProjectId, worktreeId: WorktreeId | null, mate
 /**
  * 资料目录内的文件，`/` 分隔。
  */
-file: string | null, note: string, };
+file: string | null, 
+/**
+ * 与书签绑定同一个目录的任务。
+ */
+taskId: TaskId | null, note: string, };
 
 export type BookmarkId = string;
 
@@ -36,9 +53,13 @@ directory: string, materialId: MaterialId | null,
 /**
  * 保存时的资料目录名。
  */
-material: string | null, file: string | null, head: Oid | null, note: string, savedMs: number, };
+material: string | null, file: string | null, taskId: TaskId | null, 
+/**
+ * 任务现在的名称。
+ */
+task: string | null, head: Oid | null, note: string, savedMs: number, };
 
-export type Change = { "kind": "catalog" } | { "kind": "project", projectId: ProjectId, } | { "kind": "worktree", projectId: ProjectId, worktreeId: WorktreeId, } | { "kind": "scan", rootId: RootId, running: boolean, };
+export type Change = { "kind": "catalog" } | { "kind": "project", projectId: ProjectId, } | { "kind": "worktree", projectId: ProjectId, worktreeId: WorktreeId, } | { "kind": "tasks", projectId: ProjectId, } | { "kind": "scan", rootId: RootId, running: boolean, };
 
 export type ChangeKind = "modified" | "typeChanged" | "added" | "deleted" | "renamed" | "copied";
 
@@ -110,6 +131,8 @@ custom: boolean, version: string | null,
  */
 issue: AppError | null, };
 
+export type Health = { "state": "waiting" } | { "state": "passed" } | { "state": "failed", reason: string, };
+
 export type HitKind = "project" | "worktree" | "material" | "file";
 
 export type Issue = { 
@@ -150,6 +173,39 @@ export type LocalFile = { path: string, oldPath: string | null, staged: LocalCha
  * 同一个文件可以同时出现在暂存与未暂存里，`files` 按路径去重。
  */
 export type LocalSummary = { files: number, staged: number, unstaged: number, untracked: number, conflicted: number, };
+
+/**
+ * 从某个序号之后读到的一批输出。
+ */
+export type LogBatch = { lines: Array<LogLine>, 
+/**
+ * 还没有换行的输出，例如进度。下一批会整体替换它们。
+ */
+open: Array<LogLine>, 
+/**
+ * 这一批之前，因为来不及读取而被挤掉的行数。
+ */
+missed: number, 
+/**
+ * 下次从这个序号之后继续。
+ */
+last: number, 
+/**
+ * 后面还有已经收到的行。
+ */
+more: boolean, };
+
+export type LogLine = { 
+/**
+ * 从 1 开始连续编号。
+ */
+seq: number, stream: LogStream, text: string, 
+/**
+ * 原来的行更长，这里只有开头。
+ */
+cut: boolean, };
+
+export type LogStream = "stdout" | "stderr";
 
 export type Marker = "git" | "go" | "node" | "rust" | "python" | "java" | "dotnet" | "cpp" | "php" | "ruby" | "web" | "docs";
 
@@ -200,6 +256,8 @@ export type MissingItem = { kind: MissingKind, projectId: ProjectId, displayPath
 
 export type MissingKind = "project" | "worktree" | "material";
 
+export type Occupant = { "by": "task", name: string, } | { "by": "program", name: string | null, } | { "by": "system" };
+
 /**
  * 完整对象编号，40 位（SHA-1）或 64 位（SHA-256）小写十六进制。
  */
@@ -207,11 +265,15 @@ export type Oid = string;
 
 export type OpenTarget = { "kind": "project", projectId: ProjectId, file: string | null, } | { "kind": "worktree", projectId: ProjectId, worktreeId: WorktreeId, file: string | null, } | { "kind": "material", projectId: ProjectId, materialId: MaterialId, file: string | null, };
 
+export type Outcome = "succeeded" | "failed" | "stopped" | "interrupted";
+
 export type Overview = { 
 /**
  * 生成快照时的变化序号。
  */
 seq: number, roots: Array<RootView>, projects: Array<ProjectCard>, bookmarks: Array<BookmarkView>, };
+
+export type Phase = "running" | "ready" | "stopping" | "ended";
 
 /**
  * 工作区内的一个目录。界面之后只用 `rootId` 和 `rel` 指代它。
@@ -222,7 +284,28 @@ export type Place = { rootId: RootId,
  */
 rel: string, path: string, };
 
+/**
+ * 一次性的启动凭据，只存在于内存。
+ */
+export type PlanId = string;
+
+export type PortPlan = { number: number, 
+/**
+ * 参数里写明了端口的位置，可以只为这一次换一个。
+ */
+adjustable: boolean, };
+
+export type PortSignal = "closed" | "owned" | "foreign" | "unknown";
+
 export type Presence = "present" | "missing" | "unknown";
+
+export type Program = { "origin": "worktree", path: string, } | { "origin": "tool", name: string, };
+
+export type ProgramFile = { path: string, 
+/**
+ * 文件的修改时间。它不一定由当前版本的代码构建而来。
+ */
+modifiedMs: number | null, };
 
 export type ProjectCard = { id: ProjectId, rootId: RootId, name: string, 
 /**
@@ -267,6 +350,19 @@ entries: Array<FolderEntry>, entriesTruncated: boolean,
  */
 issue: AppError | null, };
 
+/**
+ * 服务怎样才算就绪。
+ */
+export type Ready = { "type": "http", path: string, status: number, 
+/**
+ * 响应是 JSON 对象，并且这些字段等于给定的值。
+ */
+jsonEquals?: Record<string, string | number | boolean | null>, 
+/**
+ * 启动多久之后仍不符合，就标为未就绪。
+ */
+timeoutMs: number, };
+
 export type RelocationPreview = { projectId: ProjectId, oldPath: string, place: Place, sameName: boolean, 
 /**
  * 之前记录过的提交有多少能在新位置找到。没有可核对的记录时为空。
@@ -289,7 +385,7 @@ export type Resolution = { "kind": "commit", oid: Oid, } | { "kind": "missing" }
 /**
  * 恢复前的核对结果。每一项都同时给出保存值和现值，由用户决定怎么继续。
  */
-export type ResumePlan = { bookmark: BookmarkView, project: string, directory: DirectoryCheck, version: VersionCheck, material: MaterialCheck | null, };
+export type ResumePlan = { bookmark: BookmarkView, project: string, directory: DirectoryCheck, version: VersionCheck, material: MaterialCheck | null, task: TaskCheck | null, };
 
 export type ReviewDecision = { "kind": "confirm", oid: Oid, } | { "kind": "ignore" } | { "kind": "reopen" };
 
@@ -311,7 +407,7 @@ export type RootId = string;
 /**
  * 移除工作区会一并删除的记录数量，确认前展示。
  */
-export type RootUsage = { projects: number, bookmarks: number, 
+export type RootUsage = { projects: number, bookmarks: number, tasks: number, 
 /**
  * 用户确认或忽略过的资料关联。
  */
@@ -322,6 +418,83 @@ export type RootView = { id: RootId, path: string,
  * 最近一次完成扫描的时间。
  */
 scannedMs: number | null, scanning: boolean, };
+
+export type RunEnd = { endedMs: number, outcome: Outcome, 
+/**
+ * 没有启动、或由系统信号结束时为空。
+ */
+exitCode: number | null, 
+/**
+ * 失败不是由退出码说明时的原因。
+ */
+error: ErrorCode | null, };
+
+/**
+ * 从某个位置之后读到的状态和输出。
+ */
+export type RunFrame = { run: RunView, log: LogBatch, 
+/**
+ * 下次带上它，只有出现更新的内容才会返回。
+ */
+version: number, };
+
+export type RunId = string;
+
+/**
+ * 启动之前给用户核对的全部内容。
+ */
+export type RunPreview = { 
+/**
+ * 启动凭据。暂时不能启动时为空，原因见 `blocker`。
+ */
+planId: PlanId | null, blocker: Blocker | null, taskId: TaskId, name: string, revision: number, kind: TaskKind, 
+/**
+ * 任务绑定的目录。
+ */
+directory: string, 
+/**
+ * 程序启动时所在的目录。
+ */
+cwd: string, program: ProgramFile | null, args: Array<string>, command: string, 
+/**
+ * 程序会得到的环境变量，只列名称。
+ */
+environment: Array<string>, port: PortPlan | null, ready: Ready | null, 
+/**
+ * 这次打开 DevDock 以来，已经用同样的内容启动过。
+ */
+familiar: boolean, };
+
+export type RunSummary = { id: RunId, taskName: string, taskRevision: number, 
+/**
+ * 当时的任务目录。
+ */
+directory: string, startedMs: number, end: RunEnd | null, };
+
+/**
+ * 一次运行的当前状态。进程、端口和就绪是三个独立的信号。
+ */
+export type RunView = { id: RunId, taskId: TaskId, projectId: ProjectId, worktreeId: WorktreeId | null, name: string, revision: number, kind: TaskKind, directory: string, command: string, startedMs: number, phase: Phase, port: number | null, 
+/**
+ * 端口由谁监听。任务不使用端口时为空。
+ */
+listening: PortSignal | null, 
+/**
+ * 就绪检查的结论。没有设置检查时为空。
+ */
+health: Health | null, 
+/**
+ * 能证明由这次运行应答的地址。
+ */
+url: string | null, 
+/**
+ * 已经请求停止。
+ */
+stopping: Stopping | null, end: RunEnd | null, 
+/**
+ * 主进程退出后仍在运行、由 DevDock 一并结束的程序。
+ */
+leftovers: Array<string>, };
 
 export type ScanEvent = { "kind": "started", rootId: RootId, generation: number, } | { "kind": "progress", generation: number, folders: number, projects: number, } | { "kind": "verified", generation: number, projectId: ProjectId, };
 
@@ -357,6 +530,73 @@ incomplete: boolean, };
 export type SkipReason = "dependencies" | "buildOutput" | "hidden" | "link" | "submodule";
 
 export type Skipped = { rel: string, reason: SkipReason, };
+
+export type Stopping = "asked" | "unresponsive";
+
+export type TaskBoard = { tasks: Array<TaskView>, 
+/**
+ * 根据技术栈给出的模板，由用户决定是否添加。
+ */
+suggestions: Array<TaskSuggestion>, 
+/**
+ * `package.json` 里的脚本名称。只列出来，不运行。
+ */
+scripts: Array<string>, };
+
+/**
+ * 恢复不会启动任务，这里只说明它和保存时是否相同。
+ */
+export type TaskCheck = { id: TaskId, name: string, savedRevision: number, currentRevision: number, 
+/**
+ * 任务现在绑定到别的目录。
+ */
+moved: boolean, };
+
+export type TaskDraft = { 
+/**
+ * 修改已有任务时，传入编号和看到的版本号。
+ */
+seen: TaskSeen | null, projectId: ProjectId, 
+/**
+ * 为空代表项目根目录。
+ */
+worktreeId: WorktreeId | null, name: string, spec: TaskSpec, };
+
+export type TaskId = string;
+
+export type TaskKind = "once" | "service";
+
+export type TaskSeen = { id: TaskId, revision: number, };
+
+export type TaskSpec = { v: number, kind: TaskKind, program: Program, 
+/**
+ * 相对任务目录的位置，`/` 分隔。`.` 表示任务目录自身。
+ */
+cwd: string, args: Array<string>, port?: number | null, ready?: Ready | null, };
+
+export type TaskSuggestion = { name: string, 
+/**
+ * 依据的文件，例如 `go.mod`。
+ */
+evidence: string, command: string, spec: TaskSpec, };
+
+export type TaskView = { id: TaskId, projectId: ProjectId, worktreeId: WorktreeId | null, name: string, spec: TaskSpec, revision: number, 
+/**
+ * 使用默认端口时的命令，只用于显示。
+ */
+command: string, 
+/**
+ * 任务绑定的目录。
+ */
+directory: string, 
+/**
+ * 正在进行的运行，或这次打开 DevDock 以来最近的一次。
+ */
+run: RunView | null, 
+/**
+ * 最近的在前。
+ */
+history: Array<RunSummary>, };
 
 export type TextPreview = { text: string, size: number, 
 /**

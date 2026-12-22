@@ -86,8 +86,6 @@ impl Outcome {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub enum Phase {
-    /// 已登记，正在创建进程。
-    Starting,
     Running,
     /// 端口属于本次运行，并且检查通过。
     Ready,

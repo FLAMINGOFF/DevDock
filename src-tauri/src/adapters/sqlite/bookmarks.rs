@@ -4,8 +4,8 @@ use rusqlite::{OptionalExtension, Row, Transaction, params};
 
 use super::catalog::{collect, oid, require_one};
 use super::{ProjectStore, StoreError, StoreResult};
-use crate::domain::catalog::{Bookmark, BookmarkedMaterial};
-use crate::domain::ids::{BookmarkId, MaterialId, ProjectId, WorktreeId};
+use crate::domain::catalog::{Bookmark, BookmarkedMaterial, BookmarkedTask};
+use crate::domain::ids::{BookmarkId, MaterialId, ProjectId, TaskId, WorktreeId};
 use crate::domain::oid::Oid;
 
 impl ProjectStore {
@@ -16,8 +16,8 @@ impl ProjectStore {
             tx.execute(
                 "INSERT INTO bookmarks (id, project_id, worktree_id, cwd_display_path,
                    material_id, material_display_path, material_oid, material_relpath,
-                   head_oid, note, saved_ms)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
+                   head_oid, note, saved_ms, task_id, task_revision)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
                  ON CONFLICT(id) DO UPDATE SET project_id = excluded.project_id,
                    worktree_id = excluded.worktree_id,
                    cwd_display_path = excluded.cwd_display_path,
@@ -26,7 +26,8 @@ impl ProjectStore {
                    material_oid = excluded.material_oid,
                    material_relpath = excluded.material_relpath,
                    head_oid = excluded.head_oid, note = excluded.note,
-                   saved_ms = excluded.saved_ms",
+                   saved_ms = excluded.saved_ms, task_id = excluded.task_id,
+                   task_revision = excluded.task_revision",
                 params![
                     item.id.as_str(),
                     item.project_id.as_str(),
@@ -39,6 +40,8 @@ impl ProjectStore {
                     item.head.as_ref().map(Oid::as_str),
                     item.note,
                     item.saved_ms,
+                    item.task.as_ref().map(|task| task.id.as_str()),
+                    item.task.as_ref().map(|task| task.revision),
                 ],
             )?;
             Ok(())
@@ -71,8 +74,8 @@ impl ProjectStore {
 }
 
 const SELECT_BOOKMARK: &str = "SELECT id, project_id, worktree_id, cwd_display_path,
-    material_id, material_display_path, material_oid, material_relpath, head_oid, note, saved_ms
-    FROM bookmarks";
+    material_id, material_display_path, material_oid, material_relpath, head_oid, note, saved_ms,
+    task_id, task_revision FROM bookmarks";
 
 pub(super) fn all(tx: &Transaction<'_>) -> StoreResult<Vec<Bookmark>> {
     collect(
@@ -85,6 +88,7 @@ pub(super) fn all(tx: &Transaction<'_>) -> StoreResult<Vec<Bookmark>> {
 
 fn bookmark_from_row(row: &Row<'_>) -> rusqlite::Result<Bookmark> {
     let material: Option<String> = row.get(4)?;
+    let task: Option<String> = row.get(11)?;
     Ok(Bookmark {
         id: BookmarkId::from(row.get::<_, String>(0)?),
         project_id: ProjectId::from(row.get::<_, String>(1)?),
@@ -96,6 +100,13 @@ fn bookmark_from_row(row: &Row<'_>) -> rusqlite::Result<Bookmark> {
                 display_path: row.get(5)?,
                 oid: oid(row, 6)?,
                 relpath: row.get(7)?,
+            }),
+            None => None,
+        },
+        task: match task {
+            Some(id) => Some(BookmarkedTask {
+                id: TaskId::from(id),
+                revision: row.get(12)?,
             }),
             None => None,
         },

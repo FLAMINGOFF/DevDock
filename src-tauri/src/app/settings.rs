@@ -1,5 +1,6 @@
 //! 本机工具：Git 与编辑器。位置由用户在系统对话框里选定，或从常见安装位置里选用。
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -8,13 +9,16 @@ use ts_rs::TS;
 
 use super::App;
 use super::open::OpenTarget;
-use crate::adapters::editor;
 use crate::adapters::git::GitReader;
 use crate::adapters::sqlite::ProjectStore;
+use crate::adapters::{editor, programs};
+use crate::domain::task::check_tool_name;
 use crate::error::{AppError, AppResult, ErrorCode};
 
 const GIT: &str = "git";
 const EDITOR: &str = "editor";
+/// 任务用到的本机工具：名称对应用户确认过的程序。
+const TOOLS: &str = "tools";
 
 #[derive(Serialize, Deserialize)]
 struct Program {
@@ -86,7 +90,7 @@ impl App {
 
     pub async fn set_editor(&self, program: Option<&Path>) -> AppResult<()> {
         if let Some(program) = program {
-            editor::check(program)?;
+            programs::check(program)?;
         }
         self.put_program(EDITOR, program).await
     }
@@ -95,6 +99,34 @@ impl App {
     pub async fn open_in_editor(&self, editor: &Path, target: &OpenTarget) -> AppResult<()> {
         let path = self.resolve_target(target).await?;
         editor::launch(editor, &path)
+    }
+
+    /// 用户在这台电脑上确认过的工具位置。
+    pub async fn tool(&self, name: &str) -> AppResult<Option<PathBuf>> {
+        Ok(self.tool_paths().await?.remove(name))
+    }
+
+    pub async fn set_tool(&self, name: &str, program: &Path) -> AppResult<()> {
+        check_tool_name(name).map_err(AppError::invalid)?;
+        programs::check(program)?;
+        let mut tools = self.tool_paths().await?;
+        tools.insert(name.to_owned(), program.to_path_buf());
+        Ok(self.store.put_setting(TOOLS, Some(&tools)).await?)
+    }
+
+    /// 确认使用在 PATH 里找到的程序。位置在这里重新查找，不由界面传入。
+    pub async fn use_found_tool(&self, name: &str) -> AppResult<()> {
+        let found = programs::on_path(name).ok_or_else(|| {
+            AppError::new(
+                ErrorCode::ProgramMissing,
+                format!("PATH 里没有找到 {name}，请手工选择它的位置。"),
+            )
+        })?;
+        self.set_tool(name, &found).await
+    }
+
+    async fn tool_paths(&self) -> AppResult<BTreeMap<String, PathBuf>> {
+        Ok(self.store.setting(TOOLS).await?.unwrap_or_default())
     }
 
     async fn put_program(&self, key: &'static str, program: Option<&Path>) -> AppResult<()> {

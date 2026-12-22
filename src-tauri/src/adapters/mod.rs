@@ -6,4 +6,5 @@ pub mod fs;
 pub mod git;
 pub mod health;
 pub mod process;
+pub mod programs;
 pub mod sqlite;

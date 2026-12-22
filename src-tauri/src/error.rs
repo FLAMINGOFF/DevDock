@@ -65,6 +65,20 @@ pub enum ErrorCode {
     Internal,
 }
 
+impl ErrorCode {
+    /// 与界面看到的写法相同，例如 `PORT_BUSY`。
+    pub fn name(self) -> String {
+        match serde_json::to_value(self) {
+            Ok(Value::String(name)) => name,
+            _ => unreachable!("错误代码总是文字"),
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<Self> {
+        serde_json::from_value(name.into()).ok()
+    }
+}
+
 #[derive(Debug, Clone, thiserror::Error, Serialize, TS)]
 #[error("{message}")]
 #[serde(rename_all = "camelCase")]

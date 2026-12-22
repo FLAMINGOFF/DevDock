@@ -61,6 +61,13 @@ impl Bench {
         App::new(store, git, Arc::clone(&self.clock) as Arc<dyn Clock>)
     }
 
+    /// 让时间前进。
+    pub fn advance(&self, time: std::time::Duration) {
+        self.clock
+            .0
+            .fetch_add(time.as_millis() as i64, Ordering::SeqCst);
+    }
+
     pub fn repo(&self, name: &str) -> Repo {
         Repo::init(self.work().join(name))
     }

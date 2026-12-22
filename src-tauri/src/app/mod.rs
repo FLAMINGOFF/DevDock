@@ -7,6 +7,7 @@ mod access;
 mod bookmark;
 mod compare;
 mod folders;
+mod launch;
 mod material;
 mod open;
 mod overview;
@@ -14,9 +15,11 @@ mod project;
 mod relocate;
 mod repository;
 mod roots;
+mod run;
 mod scan;
 mod search;
 mod settings;
+mod task;
 mod updates;
 mod watch;
 
@@ -24,23 +27,28 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, RwLock};
 
 pub use access::AccessOutcome;
-pub use bookmark::{BookmarkDraft, DirectoryCheck, MaterialCheck, ResumePlan, VersionCheck};
+pub use bookmark::{
+    BookmarkDraft, DirectoryCheck, MaterialCheck, ResumePlan, TaskCheck, VersionCheck,
+};
 pub use compare::{
     Comparison, DiffTotals, LocalChange, LocalChanges, LocalFile, LocalSummary, Revision,
     RevisionMatches,
 };
+pub use launch::{Blocker, Occupant, PortPlan, ProgramFile, RunPreview};
 pub use material::MaterialDetail;
 pub use open::OpenTarget;
 pub use overview::{BookmarkView, Overview, ProjectCard, RootView};
 pub use project::{MaterialView, ProjectView, WorktreeView};
 pub use relocate::{KnownCommits, RelocationPreview};
 pub use roots::{Place, RootUsage};
+pub use run::{RunFrame, RunView, Stopping};
 pub use scan::{
     Completeness, MissingItem, MissingKind, ScanEvent, ScanReport, ScanSink, ScannedFolder,
     ScannedProject,
 };
 pub use search::{HitKind, SearchHit, SearchResults};
 pub use settings::{GitTool, Tools, editor_not_set, git_program};
+pub use task::{RunSummary, TaskBoard, TaskDraft, TaskSeen, TaskSuggestion, TaskView};
 pub use updates::{Change, Subscription, Update};
 
 use crate::adapters::clock::Clock;
@@ -59,6 +67,7 @@ pub struct App {
     scans: scan::Registry,
     updates: updates::Updates,
     watching: watch::Watching,
+    runs: Arc<run::Runs>,
     session: Mutex<Session>,
 }
 
@@ -82,6 +91,7 @@ impl App {
             scans: scan::Registry::default(),
             updates: updates::Updates::default(),
             watching: watch::Watching::default(),
+            runs: Arc::default(),
             session: Mutex::default(),
         }
     }

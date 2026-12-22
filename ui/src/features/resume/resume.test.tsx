@@ -14,6 +14,7 @@ function plan(change: Partial<ResumePlan> = {}): ResumePlan {
     directory: { saved: directory, current: directory, presence: 'present' },
     version: { kind: 'same', commit: commit('b', '修复重连') },
     material: null,
+    task: null,
     ...change,
   }
 }

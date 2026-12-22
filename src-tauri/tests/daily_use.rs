@@ -28,6 +28,7 @@ fn draft(
         worktree_id: worktree.cloned(),
         material_id: material.map(|(id, _)| id.clone()),
         file: material.map(|(_, file)| file.to_owned()),
+        task_id: None,
         note: note.to_owned(),
     }
 }
@@ -582,7 +583,7 @@ async fn preferences_survive_a_restart() {
     assert_eq!(app.editor().await.unwrap(), None);
     let editor = bench.outside("编辑器.exe");
     let error = app.set_editor(Some(&editor)).await.unwrap_err();
-    assert_eq!(error.code, ErrorCode::PathMissing);
+    assert_eq!(error.code, ErrorCode::ProgramMissing);
     std::fs::write(&editor, "").unwrap();
     app.set_editor(Some(&editor)).await.unwrap();
 

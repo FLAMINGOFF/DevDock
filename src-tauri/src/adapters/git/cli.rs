@@ -18,6 +18,7 @@ use super::{
     CommitInfo, FileChange, GitError, GitReader, GitResult, GitVersion, ListedWorktree, LocalSide,
     RepoIdentity, WorktreeStatus, parse,
 };
+use crate::adapters::programs;
 use crate::domain::oid::{HexPrefix, ObjectKind, Oid};
 
 /// `worktree list -z` 从这个版本开始提供。
@@ -229,25 +230,20 @@ fn classify(errors: &str) -> GitError {
 }
 
 fn find_git() -> Option<PathBuf> {
-    let name = if cfg!(windows) { "git.exe" } else { "git" };
-    let from_path = std::env::var_os("PATH").into_iter().flat_map(|path| {
-        std::env::split_paths(&path)
-            // 相对条目会随工作目录变化，不能用来定位可执行文件。
-            .filter(|dir| dir.is_absolute())
-            .collect::<Vec<_>>()
-    });
     let installed = [
-        ("ProgramFiles", r"Git\cmd"),
-        ("LocalAppData", r"Programs\Git\cmd"),
-        ("ProgramFiles(x86)", r"Git\cmd"),
-    ]
-    .into_iter()
-    .filter(|_| cfg!(windows))
-    .filter_map(|(variable, rest)| Some(PathBuf::from(std::env::var_os(variable)?).join(rest)));
-    from_path
-        .chain(installed)
-        .map(|dir| dir.join(name))
-        .find(|candidate| candidate.is_file())
+        ("ProgramFiles", r"Git\cmd\git.exe"),
+        ("LocalAppData", r"Programs\Git\cmd\git.exe"),
+        ("ProgramFiles(x86)", r"Git\cmd\git.exe"),
+    ];
+    programs::on_path("git").or_else(|| {
+        installed
+            .into_iter()
+            .filter(|_| cfg!(windows))
+            .filter_map(|(variable, rest)| {
+                Some(PathBuf::from(std::env::var_os(variable)?).join(rest))
+            })
+            .find(|candidate| candidate.is_file())
+    })
 }
 
 #[async_trait]

@@ -8,7 +8,7 @@ use ts_rs::TS;
 use super::App;
 use super::scan::MissingKind;
 use crate::domain::catalog::{Bookmark, Catalog, GitAccess, Project, Root};
-use crate::domain::ids::{BookmarkId, MaterialId, ProjectId, RootId, WorktreeId};
+use crate::domain::ids::{BookmarkId, MaterialId, ProjectId, RootId, TaskId, WorktreeId};
 use crate::domain::location::PathKey;
 use crate::domain::marker::Marker;
 use crate::domain::oid::Oid;
@@ -70,6 +70,9 @@ pub struct BookmarkView {
     /// 保存时的资料目录名。
     pub material: Option<String>,
     pub file: Option<String>,
+    pub task_id: Option<TaskId>,
+    /// 任务现在的名称。
+    pub task: Option<String>,
     pub head: Option<Oid>,
     pub note: String,
     pub saved_ms: i64,
@@ -92,7 +95,11 @@ impl App {
                 .iter()
                 .map(|project| card(&catalog, project, missing.contains(&project.id)))
                 .collect(),
-            bookmarks: catalog.bookmarks.iter().map(bookmark_view).collect(),
+            bookmarks: catalog
+                .bookmarks
+                .iter()
+                .map(|item| bookmark_view(&catalog, item))
+                .collect(),
         })
     }
 
@@ -145,8 +152,9 @@ pub(super) fn card(catalog: &Catalog, project: &Project, missing: bool) -> Proje
     }
 }
 
-pub(super) fn bookmark_view(item: &Bookmark) -> BookmarkView {
+pub(super) fn bookmark_view(catalog: &Catalog, item: &Bookmark) -> BookmarkView {
     let material = item.material.as_ref();
+    let task = item.task.as_ref().and_then(|task| catalog.task(&task.id));
     BookmarkView {
         id: item.id.clone(),
         project_id: item.project_id.clone(),
@@ -159,6 +167,8 @@ pub(super) fn bookmark_view(item: &Bookmark) -> BookmarkView {
                 .to_owned()
         }),
         file: material.and_then(|material| material.relpath.clone()),
+        task_id: task.map(|task| task.id.clone()),
+        task: task.map(|task| task.name.clone()),
         head: item.head.clone(),
         note: item.note.clone(),
         saved_ms: item.saved_ms,

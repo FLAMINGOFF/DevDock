@@ -11,8 +11,10 @@ use super::updates::Change;
 use super::{App, access::verify_in_roots, project::presence_in};
 use crate::adapters::fs::Presence;
 use crate::adapters::git::CommitInfo;
-use crate::domain::catalog::{Bookmark, BookmarkedMaterial, Catalog, GitAccess, Project};
-use crate::domain::ids::{BookmarkId, MaterialId, ProjectId, WorktreeId};
+use crate::domain::catalog::{
+    Bookmark, BookmarkedMaterial, BookmarkedTask, Catalog, GitAccess, Project,
+};
+use crate::domain::ids::{BookmarkId, MaterialId, ProjectId, TaskId, WorktreeId};
 use crate::domain::marker::Marker;
 use crate::domain::material::LinkState;
 use crate::domain::oid::Oid;
@@ -30,6 +32,8 @@ pub struct BookmarkDraft {
     pub material_id: Option<MaterialId>,
     /// 资料目录内的文件，`/` 分隔。
     pub file: Option<String>,
+    /// 与书签绑定同一个目录的任务。
+    pub task_id: Option<TaskId>,
     pub note: String,
 }
 
@@ -42,6 +46,7 @@ pub struct ResumePlan {
     pub directory: DirectoryCheck,
     pub version: VersionCheck,
     pub material: Option<MaterialCheck>,
+    pub task: Option<TaskCheck>,
 }
 
 #[derive(Debug, Clone, Serialize, TS)]
@@ -98,6 +103,18 @@ pub struct MaterialCheck {
     pub file_present: Option<bool>,
 }
 
+/// 恢复不会启动任务，这里只说明它和保存时是否相同。
+#[derive(Debug, Clone, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct TaskCheck {
+    pub id: TaskId,
+    pub name: String,
+    pub saved_revision: u32,
+    pub current_revision: u32,
+    /// 任务现在绑定到别的目录。
+    pub moved: bool,
+}
+
 impl App {
     pub async fn save_bookmark(&self, draft: BookmarkDraft) -> AppResult<BookmarkView> {
         let catalog = self.store.catalog().await?;
@@ -111,7 +128,8 @@ impl App {
         if let Some(id) = &draft.id {
             self.store.bookmark(id).await?;
         }
-        let (key, display_path) = directory(&catalog, project, draft.worktree_id.as_ref())
+        let (key, display_path) = catalog
+            .directory(&project.id, draft.worktree_id.as_ref())
             .ok_or_else(|| AppError::not_found("工作树"))?;
         verify_in_roots(&catalog.roots, key).await?;
         let material = match &draft.material_id {
@@ -133,6 +151,22 @@ impl App {
                 })
             }
         };
+        let task = match &draft.task_id {
+            None => None,
+            Some(id) => {
+                let task = catalog
+                    .task(id)
+                    .filter(|task| task.project_id == project.id)
+                    .ok_or_else(|| AppError::not_found("任务"))?;
+                if task.worktree_id != draft.worktree_id {
+                    return Err(AppError::invalid("任务绑定的目录和要保存的目录不同。"));
+                }
+                Some(BookmarkedTask {
+                    id: id.clone(),
+                    revision: task.revision,
+                })
+            }
+        };
         let item = Bookmark {
             id: draft.id.unwrap_or_else(BookmarkId::new),
             project_id: project.id.clone(),
@@ -140,10 +174,11 @@ impl App {
             worktree_id: draft.worktree_id,
             cwd_display_path: display_path.to_owned(),
             material,
+            task,
             note: note.to_owned(),
             saved_ms: self.clock.now_ms(),
         };
-        let view = bookmark_view(&item);
+        let view = bookmark_view(&catalog, &item);
         self.store.save_bookmark(item).await?;
         self.updates.publish(Change::Catalog);
         Ok(view)
@@ -171,13 +206,14 @@ impl App {
         let project = catalog
             .project(&item.project_id)
             .ok_or_else(|| AppError::not_found("项目"))?;
-        let (key, current) = directory(&catalog, project, item.worktree_id.as_ref())
+        let (key, current) = catalog
+            .directory(&project.id, item.worktree_id.as_ref())
             .ok_or_else(|| AppError::not_found("工作树"))?;
         let (roots, place) = (catalog.roots.clone(), key.clone());
         let presence =
             super::blocking(move || Ok::<_, AppError>(presence_in(&roots, &place))).await?;
         Ok(ResumePlan {
-            bookmark: bookmark_view(&item),
+            bookmark: bookmark_view(&catalog, &item),
             project: project.name.clone(),
             directory: DirectoryCheck {
                 saved: item.cwd_display_path.clone(),
@@ -186,6 +222,7 @@ impl App {
             },
             version: self.check_version(&item).await?,
             material: self.check_material(&catalog, &item).await?,
+            task: check_task(&catalog, &item),
         })
     }
 
@@ -263,18 +300,15 @@ impl App {
     }
 }
 
-/// 书签绑定的目录现在在哪里。没有指定工作树时为项目根。
-fn directory<'a>(
-    catalog: &'a Catalog,
-    project: &'a Project,
-    worktree: Option<&WorktreeId>,
-) -> Option<(&'a crate::domain::location::PathKey, &'a str)> {
-    match worktree {
-        None => Some((&project.key, &project.display_path)),
-        Some(id) => catalog
-            .worktrees
-            .iter()
-            .find(|tree| &tree.id == id && tree.project_id == project.id)
-            .map(|tree| (&tree.key, &tree.display_path[..])),
-    }
+/// 任务删除时书签里的引用已经一并清空，所以这里总能找到。
+fn check_task(catalog: &Catalog, item: &Bookmark) -> Option<TaskCheck> {
+    let saved = item.task.as_ref()?;
+    let task = catalog.task(&saved.id)?;
+    Some(TaskCheck {
+        id: saved.id.clone(),
+        name: task.name.clone(),
+        saved_revision: saved.revision,
+        current_revision: task.revision,
+        moved: task.worktree_id != item.worktree_id,
+    })
 }

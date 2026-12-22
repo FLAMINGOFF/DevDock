@@ -40,6 +40,7 @@ export function BookmarkDialog({ view, tree, place, onClose }: Props) {
         worktreeId: tree?.id ?? null,
         materialId: material?.id ?? null,
         file: material ? place.file : null,
+        taskId: null,
         note,
       }),
     onSuccess: saved => {

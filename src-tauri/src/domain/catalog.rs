@@ -3,11 +3,12 @@
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use super::ids::{BookmarkId, MaterialId, ProjectId, RootId, WorktreeId};
+use super::ids::{BookmarkId, MaterialId, ProjectId, RootId, TaskId, WorktreeId};
 use super::location::PathKey;
 use super::marker::Marker;
 use super::material::LinkState;
 use super::oid::Oid;
+use super::task::Task;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Root {
@@ -96,6 +97,7 @@ pub struct Bookmark {
     pub worktree_id: Option<WorktreeId>,
     pub cwd_display_path: String,
     pub material: Option<BookmarkedMaterial>,
+    pub task: Option<BookmarkedTask>,
     pub head: Option<Oid>,
     pub note: String,
     pub saved_ms: i64,
@@ -110,6 +112,13 @@ pub struct BookmarkedMaterial {
     pub relpath: Option<String>,
 }
 
+/// 保存书签时的任务版本。恢复时任务可能已经改过。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BookmarkedTask {
+    pub id: TaskId,
+    pub revision: u32,
+}
+
 /// 某一时刻的全部登记内容，各部分来自同一个事务。
 #[derive(Debug, Clone, Default)]
 pub struct Catalog {
@@ -117,6 +126,7 @@ pub struct Catalog {
     pub projects: Vec<Project>,
     pub worktrees: Vec<Worktree>,
     pub links: Vec<MaterialLink>,
+    pub tasks: Vec<Task>,
     /// 最近保存的在前。
     pub bookmarks: Vec<Bookmark>,
 }
@@ -130,10 +140,32 @@ impl Catalog {
         self.projects.iter().find(|project| &project.id == id)
     }
 
+    /// 记录绑定的目录现在在哪里。没有指定工作树时为项目根目录。
+    pub fn directory(
+        &self,
+        project: &ProjectId,
+        worktree: Option<&WorktreeId>,
+    ) -> Option<(&PathKey, &str)> {
+        match worktree {
+            None => self
+                .project(project)
+                .map(|project| (&project.key, &project.display_path[..])),
+            Some(id) => self
+                .worktrees
+                .iter()
+                .find(|tree| &tree.id == id && &tree.project_id == project)
+                .map(|tree| (&tree.key, &tree.display_path[..])),
+        }
+    }
+
     pub fn worktrees_of<'a>(&'a self, id: &'a ProjectId) -> impl Iterator<Item = &'a Worktree> {
         self.worktrees
             .iter()
             .filter(move |item| &item.project_id == id)
+    }
+
+    pub fn task(&self, id: &TaskId) -> Option<&Task> {
+        self.tasks.iter().find(|task| &task.id == id)
     }
 
     pub fn links_of<'a>(&'a self, id: &'a ProjectId) -> impl Iterator<Item = &'a MaterialLink> {

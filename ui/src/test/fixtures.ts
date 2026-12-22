@@ -128,6 +128,8 @@ export function bookmark(change: Partial<BookmarkView> = {}): BookmarkView {
     materialId: null,
     material: null,
     file: null,
+    taskId: null,
+    task: null,
     head: oid('b'),
     note: '核对重启',
     savedMs: NOW,

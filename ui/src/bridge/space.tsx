@@ -104,6 +104,8 @@ export function affectedBy(space: Space, change: Change): QueryKey[] {
         part,
         change.worktreeId,
       ])
+    case 'tasks':
+      return [[space, 'resume']]
     case 'scan': {
       const listed = [
         [space, 'overview'],

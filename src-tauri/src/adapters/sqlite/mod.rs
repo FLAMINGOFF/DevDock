@@ -9,6 +9,7 @@ mod materials;
 mod migrate;
 mod relocate;
 mod settings;
+mod tasks;
 
 use std::path::Path;
 use std::sync::mpsc;
@@ -23,6 +24,7 @@ pub use catalog::{
 };
 pub use materials::{FoundMaterial, LinkSeen, ReviewDecision};
 pub use relocate::Relocation;
+pub use tasks::{NewRun, TaskEdit};
 
 use crate::domain::scan::Generation;
 use crate::error::{AppError, ErrorCode};
@@ -52,6 +54,8 @@ pub enum StoreError {
     RepositoryChanged,
     #[error("{0}")]
     Conflict(&'static str),
+    #[error("还有任务在运行。请先停止它。")]
+    Running,
     /// 已有更新的一轮扫描，本次结果作废。
     #[error("已开始新的扫描，本次结果不再写入。")]
     Superseded,
@@ -66,6 +70,7 @@ impl From<StoreError> for AppError {
             StoreError::NotFound(_) => ErrorCode::NotFound,
             StoreError::RepositoryChanged => ErrorCode::RepoChanged,
             StoreError::Conflict(_) => ErrorCode::InvalidInput,
+            StoreError::Running => ErrorCode::RunActive,
             StoreError::Superseded => ErrorCode::Cancelled,
             _ => ErrorCode::StoreFailed,
         };

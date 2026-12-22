@@ -4,7 +4,7 @@ use rusqlite::{OptionalExtension, Row, Transaction, params};
 use serde::Deserialize;
 use ts_rs::TS;
 
-use super::{ProjectStore, ScanWriter, StoreError, StoreResult, bookmarks, materials};
+use super::{ProjectStore, ScanWriter, StoreError, StoreResult, bookmarks, materials, tasks};
 use crate::domain::catalog::{Catalog, GitAccess, Project, Root, Worktree};
 use crate::domain::ids::{MaterialId, ProjectId, RepositoryId, RootId, WorktreeId};
 use crate::domain::location::PathKey;
@@ -71,6 +71,7 @@ impl ProjectStore {
                 projects: projects(tx)?,
                 worktrees: all_worktrees(tx)?,
                 links: materials::all(tx)?,
+                tasks: tasks::all(tx)?,
                 bookmarks: bookmarks::all(tx)?,
             })
         })
@@ -340,6 +341,7 @@ fn remove_root(tx: &Transaction<'_>, id: &RootId, rehome: &Rehome) -> StoreResul
     }
     let id = id.as_str();
     let projects = "SELECT id FROM projects WHERE root_id = ?1";
+    tasks::require_idle(tx, &format!("project_id IN ({projects})"), id)?;
     let materials = "SELECT id FROM materials WHERE root_id = ?1";
     for statement in [
         format!("DELETE FROM runs WHERE project_id IN ({projects})"),
