@@ -1,4 +1,4 @@
-//! 静默安装刚构建的安装包，启动、关闭，再卸载。只能在 Windows 上运行。
+//! 静默安装刚构建的安装包，启动、关闭、覆盖安装，再卸载。只能在 Windows 上运行。
 //!
 //! 用法：node tests/desktop/installer.mjs
 //!
@@ -48,16 +48,20 @@ try {
   const [code] = await exited
   equal(code, 0, '没有正常退出')
 
+  console.log('覆盖安装')
+  silently(join(bundle, installer))
+  ok(existsSync(program), '覆盖安装后程序不见了')
+
   console.log('卸载')
   silently(join(installed, 'uninstall.exe'))
   // 卸载程序先把自己复制到临时目录再继续，所以要等它做完。
   await until('程序目录删除', () => !existsSync(installed))
-  ok(!existsSync(shortcut), '开始菜单里还有快捷方式')
+  await until('快捷方式删除', () => !existsSync(shortcut))
   ok(existsSync(join(data, 'devdock.sqlite3')), '数据文件应当保留')
 } finally {
   rmSync(data, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 })
 }
-console.log('安装、启动、关闭和卸载都正常')
+console.log('安装、启动、关闭、覆盖安装和卸载都正常')
 
 function silently(file) {
   const { status, error } = spawnSync(file, ['/S'], { stdio: 'inherit' })
