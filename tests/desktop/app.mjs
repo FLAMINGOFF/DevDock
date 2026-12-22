@@ -13,6 +13,8 @@ import { setTimeout as sleep } from 'node:timers/promises'
 export const windows = process.platform === 'win32'
 const ELEMENT = 'element-6066-11e4-a52e-4f735466cecf'
 const PATIENCE = 20_000
+/** 在一台机器上第一次启动 WebView2 时，磁盘慢的话要等很久。 */
+export const SLOW_START = 90_000
 /** 单次请求的上限。启动程序也在一次请求里完成，所以比其他等待更久。 */
 const REQUEST_LIMIT = 60_000
 /** 页面正在变化时，驱动会以这些理由拒绝点击。这时还没有点下去，可以再试。 */
@@ -45,10 +47,14 @@ export async function launch(data) {
       const startedMs = Date.now()
       const child = start(program, [], { DEVDOCK_DEBUG_PORT: debug })
       desktop = { child, debug, startedMs }
-      await until('WebView2 的调试端口', () => {
-        if (child.exitCode !== null) throw new Error(`程序已退出，代码 ${child.exitCode}`)
-        return debuggable(debug)
+      const ready = () => child.exitCode !== null || debuggable(debug)
+      await until('WebView2 的调试端口', ready, SLOW_START).catch(error => {
+        // 一个进程都没有，说明程序自己停在了更早的地方，不是 WebView2 慢。
+        throw new Error(`${error.message}，这时有 ${engines(child.pid)} 个 WebView2 进程`)
       })
+      if (child.exitCode !== null) throw new Error(`程序已退出，代码 ${child.exitCode}`)
+      const seconds = Math.round((Date.now() - startedMs) / 1_000)
+      if (seconds > 5) console.log(`WebView2 用了 ${seconds} 秒才启动`)
       start(join(process.env.EDGEWEBDRIVER ?? '', 'msedgedriver.exe'), [`--port=${port}`])
       capabilities = {
         browserName: 'webview2',
@@ -337,6 +343,12 @@ export async function launchAgain(data) {
   await once(child, 'exit')
 }
 
+/** 程序直接启动的 WebView2 进程有几个。 */
+function engines(pid) {
+  const filter = `Name = 'msedgewebview2.exe' AND ParentProcessId = ${pid}`
+  return powershell(`@(Get-CimInstance Win32_Process -Filter "${filter}").Count`)
+}
+
 async function debuggable(port) {
   const options = { signal: AbortSignal.timeout(2_000) }
   return fetch(`http://127.0.0.1:${port}/json/version`, options).then(
@@ -359,8 +371,8 @@ async function request(base, method, path, body) {
 }
 
 /** 反复尝试，直到得到结果。页面更新期间元素可能失效，此时重新查找。 */
-export async function until(description, attempt) {
-  const deadline = Date.now() + PATIENCE
+export async function until(description, attempt, patience = PATIENCE) {
+  const deadline = Date.now() + patience
   let last
   while (Date.now() < deadline) {
     try {
