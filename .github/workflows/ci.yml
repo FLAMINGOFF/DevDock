@@ -16,10 +16,6 @@ env:
   CARGO_TERM_COLOR: never
   RUST_VERSION: 1.97.0
 
-defaults:
-  run:
-    shell: bash
-
 jobs:
   contracts:
     name: 数据库契约
@@ -35,17 +31,18 @@ jobs:
       matrix:
         os: [windows-latest, ubuntu-latest]
     runs-on: ${{ matrix.os }}
+    # 使用各系统默认的命令行。Git Bash 会带着备份特权运行，权限相关的用例会失去意义。
     steps:
       - uses: actions/checkout@v7
       - name: 安装 Rust
         run: |
-          rustup toolchain install "$RUST_VERSION" --profile minimal --component clippy,rustfmt
-          rustup default "$RUST_VERSION"
+          rustup toolchain install ${{ env.RUST_VERSION }} --profile minimal --component clippy,rustfmt
+          rustup default ${{ env.RUST_VERSION }}
           git --version
       - name: 格式
         working-directory: src-tauri
         run: cargo fmt --check
       - name: 静态检查
-        run: .github/report.sh 静态检查 cargo clippy --locked --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
+        run: node .github/report.mjs 静态检查 cargo clippy --locked --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
       - name: 测试
-        run: .github/report.sh 测试 cargo test --locked --manifest-path src-tauri/Cargo.toml --no-fail-fast
+        run: node .github/report.mjs 测试 cargo test --locked --manifest-path src-tauri/Cargo.toml --no-fail-fast

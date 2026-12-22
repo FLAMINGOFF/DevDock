@@ -40,6 +40,32 @@ fn link_dir(target: &Path, link: &Path) {
     }
 }
 
+/// 收回或恢复列出目录内容的权限。
+fn set_listable(dir: &Path, listable: bool) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = if listable { 0o755 } else { 0o000 };
+        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(mode)).unwrap();
+    }
+    #[cfg(windows)]
+    {
+        // S-1-1-0 是 Everyone，用编号避免受系统语言影响。
+        let change = if listable {
+            ["/remove:d", "*S-1-1-0"]
+        } else {
+            ["/deny", "*S-1-1-0:(RD)"]
+        };
+        let status = std::process::Command::new("icacls")
+            .arg(dir)
+            .args(change)
+            .stdout(std::process::Stdio::null())
+            .status()
+            .unwrap();
+        assert!(status.success());
+    }
+}
+
 #[tokio::test]
 async fn g1_seven_folder_sample_is_grouped_as_designed() {
     let bench = Bench::new();
@@ -278,52 +304,22 @@ async fn g3_worktrees_outside_the_root_are_only_mentioned() {
     assert!(app.worktrees_outside(&project.id).is_empty());
 }
 
-#[cfg(unix)]
 #[tokio::test]
 async fn g3_unreadable_folders_are_explained() {
-    use std::os::unix::fs::PermissionsExt;
     let bench = Bench::new();
     bench.folder("可读", &["go.mod"]);
     let locked = bench.folder("无权限", &["go.mod"]);
-    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).unwrap();
+    set_listable(&locked, false);
     if std::fs::read_dir(&locked).is_ok() {
-        eprintln!(
-            "当前用户不受权限限制，跳过。Windows 上由 g3_denied_folders_are_explained 覆盖。"
-        );
+        set_listable(&locked, true);
+        assert!(std::env::var_os("CI").is_none(), "CI 上不能跳过这一项");
+        eprintln!("当前用户不受目录权限限制，跳过。");
         return;
     }
     let app = bench.open();
     let root = add_root(&app, &bench.work()).await;
     let report = scan(&app, &root).await;
-    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755)).unwrap();
-    assert_eq!(report.completeness, Completeness::Partial);
-    assert_eq!(report.issues.len(), 1);
-    assert_eq!(report.issues[0].rel, "无权限");
-    assert_eq!(report.issues[0].code, ErrorCode::AccessDenied);
-    assert_eq!(report.projects.len(), 1);
-}
-
-#[cfg(windows)]
-#[tokio::test]
-async fn g3_denied_folders_are_explained() {
-    let bench = Bench::new();
-    bench.folder("可读", &["go.mod"]);
-    let locked = bench.folder("无权限", &["go.mod"]);
-    let icacls = |args: &[&str]| {
-        let status = std::process::Command::new("icacls")
-            .arg(&locked)
-            .args(args)
-            .stdout(std::process::Stdio::null())
-            .status()
-            .unwrap();
-        assert!(status.success());
-    };
-    // S-1-1-0 是 Everyone，用编号避免受系统语言影响。
-    icacls(&["/deny", "*S-1-1-0:(RD)"]);
-    let app = bench.open();
-    let root = add_root(&app, &bench.work()).await;
-    let report = scan(&app, &root).await;
-    icacls(&["/remove:d", "*S-1-1-0"]);
+    set_listable(&locked, true);
     assert_eq!(report.completeness, Completeness::Partial);
     assert_eq!(report.issues.len(), 1);
     assert_eq!(report.issues[0].rel, "无权限");
