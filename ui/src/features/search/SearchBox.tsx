@@ -56,6 +56,8 @@ export function SearchBox() {
     })
   }
   const onKeyDown = (event: KeyboardEvent) => {
+    // 这时的按键在操作输入法的候选词。
+    if (event.nativeEvent.isComposing) return
     if (event.key === 'Escape') setOpen(false)
     if (hits.length === 0) return
     const step = { ArrowDown: 1, ArrowUp: -1 }[event.key]

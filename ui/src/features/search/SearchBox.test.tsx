@@ -1,4 +1,4 @@
-import { screen, within } from '@testing-library/react'
+import { fireEvent, screen, within } from '@testing-library/react'
 import { expect, test } from 'vitest'
 import type { SearchHit } from '../../bridge/types'
 import { Desk } from '../../test/desk'
@@ -41,7 +41,11 @@ test('用键盘搜索并打开资料里的文件', async () => {
   expect(current()).toHaveTextContent('报告.md')
   await user.keyboard('{ArrowDown}')
   expect(current()).toHaveTextContent('项目')
-  await user.keyboard('{ArrowUp}{Enter}')
+  await user.keyboard('{ArrowUp}')
+  // 用输入法选词时按下的回车不算选择结果。
+  fireEvent.keyDown(box, { key: 'Enter', isComposing: true })
+  expect(list).toBeVisible()
+  await user.keyboard('{Enter}')
 
   expect(await screen.findByText('结论')).toBeVisible()
   expect(desk.got('preview_file')[0].target).toEqual({
