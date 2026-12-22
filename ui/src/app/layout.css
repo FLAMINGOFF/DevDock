@@ -14,25 +14,25 @@ body,
 
 .layout {
   display: grid;
+}
+
+.layout:has(> .rail) {
   grid-template-columns: 232px minmax(0, 1fr);
 }
 
+/* 只有这里滚动，顶栏和底栏不动。始终留出滚动条的位置，切换标签时内容才不会左右跳。 */
 main {
   display: grid;
   align-content: start;
   gap: 18px;
-  max-width: 1080px;
   padding: 20px 24px 28px;
-  overflow-wrap: anywhere;
-}
-
-.layout > main {
-  max-width: none;
   overflow: auto;
+  overflow-wrap: anywhere;
+  scrollbar-gutter: stable;
 }
 
 /* 内容过宽时难以对照阅读。 */
-.layout > main > :not(.welcome) {
+main > :not(.welcome) {
   max-width: 1040px;
 }
 
@@ -650,7 +650,7 @@ fieldset > .bar {
 /* 窄窗口：项目列表折成选择器，详情放到列表下方。 */
 
 @media (max-width: 860px) {
-  .layout {
+  .layout:has(> .rail) {
     grid-template-columns: minmax(0, 1fr);
   }
 

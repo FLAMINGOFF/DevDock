@@ -30,7 +30,7 @@ export function Workspace() {
           <div className="desk">
             <Header overview={data} />
             {data ? (
-              <div className={data.roots.length > 0 ? 'layout' : undefined}>
+              <div className="layout">
                 {data.roots.length > 0 && <Rail overview={data} />}
                 <main key={identity(navigation.view)}>
                   <Page view={navigation.view} overview={data} />
