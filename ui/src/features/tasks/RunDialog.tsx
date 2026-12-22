@@ -211,12 +211,13 @@ function Details(props: { preview: RunPreview; tool: string | null; onTool: () =
   )
 }
 
+/** 只向本机发送。服务监听 IPv4 还是 IPv6，要等它启动之后才知道。 */
 function readyRule(ready: Ready, port: number): string {
   const fields = Object.entries(ready.jsonEquals ?? {}).map(
     ([field, value]) => `${field} = ${JSON.stringify(value)}`,
   )
   const expected = [String(ready.status), ...fields].join('，')
-  return `GET http://127.0.0.1:${port}${ready.path} → ${expected}`
+  return `GET http://localhost:${port}${ready.path} → ${expected}`
 }
 
 /** 暂时不能启动的原因和下一步。 */

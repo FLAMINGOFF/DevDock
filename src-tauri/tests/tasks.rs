@@ -868,6 +868,35 @@ async fn quitting_saves_results_that_are_still_waiting() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_service_that_only_speaks_ipv6_becomes_ready() {
+    if let Err(error) = TcpListener::bind("[::1]:0") {
+        // 自动检查的机器都有 IPv6，在那里跳过就等于没有测。
+        assert!(std::env::var_os("CI").is_none(), "没有 IPv6：{error}");
+        eprintln!("这台机器没有 IPv6，跳过：{error}");
+        return;
+    }
+    let harbor = Harbor::new().await;
+    // 监听 [::] 时，Windows 上只接受 IPv6，Linux 上两种都接受。
+    for (listen, url) in [("[::1]", Some("[::1]")), ("[::]", None)] {
+        let port = free_port();
+        let mut spec = service(port, &["-fast"]);
+        spec.args[2] = format!("{listen}:{{port}}");
+        let id = harbor.save(listen, spec).await;
+        let run = harbor.run(&id).await;
+        let ready = harbor.until_ready(&run.id).await;
+        assert_eq!(ready.listening, Some(PortSignal::Owned), "{listen}");
+        let shown = ready.url.unwrap();
+        if let Some(host) = url {
+            assert_eq!(shown, format!("http://{host}:{port}/"));
+        }
+        // 已经就绪之后也不会反复变回未就绪。
+        tokio::time::sleep(Duration::from_secs(4)).await;
+        assert_eq!(harbor.view(&id).await.run.unwrap().phase, Phase::Ready);
+        harbor.stop(&run.id).await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn running_tasks_and_their_workspace_cannot_be_removed() {
     let harbor = Harbor::new().await;
     let port = free_port();

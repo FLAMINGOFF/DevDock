@@ -484,10 +484,11 @@ impl App {
         };
         let started = Instant::now();
         let mut readiness = run.ready.as_ref().map(Readiness::new);
+        let mut answered = None;
         loop {
             let claim = self.port_claim(run, port).await;
             if let (Some(rule), Some(readiness)) = (&run.ready, &mut readiness) {
-                let result = check_health(&claim, port, rule).await;
+                let result = check_health(&claim, port, rule, &mut answered).await;
                 readiness.observe(started.elapsed(), result);
             }
             let health = readiness.as_ref().map(|it| it.health().clone());
@@ -635,17 +636,37 @@ fn run_finished() -> AppError {
     )
 }
 
-async fn check_health(claim: &PortClaim, port: u16, rule: &Ready) -> Result<(), String> {
-    let Some(address) = claim.addresses.first() else {
-        return Err(match claim.signal {
-            PortSignal::Closed => format!("端口 {port} 还没有程序在监听。"),
-            PortSignal::Foreign => format!("端口 {port} 由其他程序监听，没有向它发送检查请求。"),
-            _ => format!("不能确定端口 {port} 由谁监听，没有发送检查请求。"),
-        });
-    };
-    let address = (*address, port).into();
-    let reply = health::get(address, rule.path(), rule.needs_body(), CHECK_LIMIT).await?;
-    rule.judge(reply.status, &reply.body)
+/// 检查服务是否就绪。监听 `[::]` 的程序可能只接受 IPv6，所以归它应答的两个回环地址都要试。
+///
+/// `answered` 记住上次符合要求的地址，下次先问它，免得每次都等另一个地址超时。
+async fn check_health(
+    claim: &PortClaim,
+    port: u16,
+    rule: &Ready,
+    answered: &mut Option<IpAddr>,
+) -> Result<(), String> {
+    let mut addresses = claim.addresses.clone();
+    addresses.sort_by_key(|address| Some(*address) != *answered);
+    let (mut unfit, mut silent) = (None, None);
+    for address in addresses {
+        let place = (address, port).into();
+        match health::get(place, rule.path(), rule.needs_body(), CHECK_LIMIT).await {
+            Ok(reply) => match rule.judge(reply.status, &reply.body) {
+                Ok(()) => {
+                    *answered = Some(address);
+                    return Ok(());
+                }
+                Err(reason) => unfit = unfit.or(Some(reason)),
+            },
+            Err(reason) => silent = silent.or(Some(reason)),
+        }
+    }
+    // 有响应但不符合，比连接不上更能说明问题。
+    Err(unfit.or(silent).unwrap_or_else(|| match claim.signal {
+        PortSignal::Closed => format!("端口 {port} 还没有程序在监听。"),
+        PortSignal::Foreign => format!("端口 {port} 由其他程序监听，没有向它发送检查请求。"),
+        _ => format!("不能确定端口 {port} 由谁监听，没有发送检查请求。"),
+    }))
 }
 
 /// 在单独的线程里读完一条输出流。接收端在读完后得到通知。
@@ -671,4 +692,109 @@ fn read_output(
         let _ = done.send(());
     });
     finished
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+    use std::net::Ipv4Addr;
+
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpListener;
+
+    use super::*;
+
+    const FIRST: IpAddr = IpAddr::V4(Ipv4Addr::LOCALHOST);
+    const SECOND: IpAddr = IpAddr::V4(Ipv4Addr::new(127, 0, 0, 2));
+
+    fn rule() -> Ready {
+        Ready::Http {
+            path: "/".into(),
+            status: 200,
+            json_equals: BTreeMap::new(),
+            timeout_ms: 1_000,
+        }
+    }
+
+    fn owned(addresses: &[IpAddr]) -> PortClaim {
+        PortClaim {
+            signal: PortSignal::Owned,
+            addresses: addresses.to_vec(),
+        }
+    }
+
+    /// 在一个地址上一直用同一个状态码应答，返回端口。
+    async fn answer(address: IpAddr, port: u16, status: u16) -> u16 {
+        let listener = TcpListener::bind((address, port)).await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            while let Ok((mut stream, _)) = listener.accept().await {
+                let _ = stream.read(&mut [0; 1024]).await;
+                let reply = format!("HTTP/1.1 {status} X\r\nContent-Length: 0\r\n\r\n");
+                let _ = stream.write_all(reply.as_bytes()).await;
+            }
+        });
+        port
+    }
+
+    #[tokio::test]
+    async fn any_loopback_address_that_answers_makes_the_service_ready() {
+        // 只有第二个地址有人应答，和只接受 IPv6 的服务一样。
+        let port = answer(SECOND, 0, 200).await;
+        let claim = owned(&[FIRST, SECOND]);
+        let mut answered = None;
+        let result = check_health(&claim, port, &rule(), &mut answered).await;
+        assert_eq!((result, answered), (Ok(()), Some(SECOND)));
+
+        // 记住的地址先问。它符合就不再问别的，哪怕别的地址现在答得不对。
+        answer(FIRST, port, 500).await;
+        let result = check_health(&claim, port, &rule(), &mut answered).await;
+        assert_eq!((result, answered), (Ok(()), Some(SECOND)));
+        // 换了地址也能重新找到。
+        let mut answered = Some(FIRST);
+        let result = check_health(&claim, port, &rule(), &mut answered).await;
+        assert_eq!((result, answered), (Ok(()), Some(SECOND)));
+    }
+
+    #[tokio::test]
+    async fn a_wrong_answer_explains_more_than_a_refused_connection() {
+        let port = answer(SECOND, 0, 503).await;
+        for addresses in [[FIRST, SECOND], [SECOND, FIRST]] {
+            let result = check_health(&owned(&addresses), port, &rule(), &mut None).await;
+            assert_eq!(result, Err("返回 503，期望 200。".into()));
+        }
+        // 没有人应答时，Windows 要过两秒才报告连接不上，也可能先到检查的时限。
+        let result = check_health(&owned(&[FIRST]), port, &rule(), &mut None).await;
+        let reason = result.unwrap_err();
+        assert!(!reason.contains("返回"), "{reason}");
+    }
+
+    #[tokio::test]
+    async fn nothing_is_asked_unless_the_port_is_ours() {
+        // 真有人应答，也不能替别的程序证明就绪。
+        let port = answer(FIRST, 0, 200).await;
+        for (signal, reason) in [
+            (PortSignal::Closed, "还没有程序在监听"),
+            (PortSignal::Foreign, "由其他程序监听"),
+            (PortSignal::Unknown, "不能确定"),
+        ] {
+            let claim = PortClaim {
+                signal,
+                addresses: Vec::new(),
+            };
+            let mut answered = Some(FIRST);
+            let result = check_health(&claim, port, &rule(), &mut answered).await;
+            assert!(result.unwrap_err().contains(reason), "{signal:?}");
+        }
+    }
+
+    #[test]
+    fn the_address_shown_is_one_that_really_answers() {
+        let v6 = IpAddr::V6(std::net::Ipv6Addr::LOCALHOST);
+        let shown = |addresses: &[IpAddr]| url(&owned(addresses), 8080);
+        assert_eq!(shown(&[]), None);
+        assert_eq!(shown(&[FIRST]).unwrap(), "http://127.0.0.1:8080/");
+        assert_eq!(shown(&[v6]).unwrap(), "http://[::1]:8080/");
+        assert_eq!(shown(&[FIRST, v6]).unwrap(), "http://localhost:8080/");
+    }
 }

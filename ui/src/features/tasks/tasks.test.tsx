@@ -94,6 +94,7 @@ test('核对过命令和目录之后才启动，双击也只启动一次', async
   expect(within(dialog).getByText('D:\\work\\Harbor')).toBeVisible()
   // 第一次运行时完整内容是展开的。
   expect(within(dialog).getByText('D:\\work\\Harbor\\bin\\harbor.exe')).toBeVisible()
+  expect(within(dialog).getByText('GET http://localhost:8080/health → 200')).toBeVisible()
   expect(desk.got('start_run')).toEqual([])
 
   await user.dblClick(within(dialog).getByRole('button', { name: '启动' }))
