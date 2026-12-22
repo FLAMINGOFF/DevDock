@@ -12,14 +12,13 @@ use serde::Serialize;
 use tokio_util::sync::CancellationToken;
 use ts_rs::TS;
 
-use super::access::containing;
 use super::repository::display_under;
 use super::updates::Change;
 use super::{App, blocking};
 use crate::adapters::fs::discover::{Discovery, FoundProject, GitMarker, Issue, Skipped, discover};
 use crate::adapters::fs::{self, Presence};
 use crate::adapters::sqlite::{NewProject, Registration};
-use crate::domain::catalog::{GitAccess, Project, Root};
+use crate::domain::catalog::{GitAccess, Project, Root, containing};
 use crate::domain::ids::{ProjectId, RootId};
 use crate::domain::location::PathKey;
 use crate::domain::marker::Marker;

@@ -6,7 +6,6 @@ use std::sync::Arc;
 use serde::Serialize;
 use ts_rs::TS;
 
-use super::access::containing;
 use super::folders::FolderState;
 use super::overview::{ProjectCard, card};
 use super::updates::Change;
@@ -15,7 +14,7 @@ use crate::adapters::fs::listing::{FolderEntry, Listing, MAX_ENTRIES, first_leve
 use crate::adapters::fs::{self, Presence};
 use crate::adapters::git::CommitInfo;
 use crate::adapters::sqlite::{HeldWorktree, ProjectEdit};
-use crate::domain::catalog::{Catalog, GitAccess, MaterialLink, Project, Root};
+use crate::domain::catalog::{Catalog, GitAccess, MaterialLink, Project, Root, containing};
 use crate::domain::ids::{MaterialId, ProjectId, WorktreeId};
 use crate::domain::location::PathKey;
 use crate::domain::material::{LinkState, parse_folder_name, report_title};

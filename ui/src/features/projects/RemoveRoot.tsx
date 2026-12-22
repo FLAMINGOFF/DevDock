@@ -50,6 +50,12 @@ export function RemoveRoot({ root, onClose }: { root: RootView; onClose: () => v
           {count(usage.data.reviews)} 条确认、忽略或手工添加过的资料关联。这些记录不能恢复。
         </p>
       )}
+      {usage.data && usage.data.detachedBookmarks > 0 && (
+        <p>
+          其他工作区还有 {count(usage.data.detachedBookmarks)}{' '}
+          个书签用到这里的资料。书签会保留，但不再记得是哪份资料和哪个文件。
+        </p>
+      )}
       <p className="cap">磁盘上的文件不会改动。</p>
       {failure && <Problem failure={failure} />}
     </Dialog>

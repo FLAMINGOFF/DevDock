@@ -21,7 +21,7 @@ use rusqlite::{Connection, Transaction, TransactionBehavior};
 use tokio::sync::oneshot;
 
 pub use catalog::{
-    FoundRepository, FoundWorktree, HeldWorktree, NewProject, ProjectEdit, Registration, Rehome,
+    FoundRepository, FoundWorktree, HeldWorktree, NewProject, ProjectEdit, Registration,
     RepositoryOutcome,
 };
 pub use materials::{FoundMaterial, LinkSeen, ReviewDecision};

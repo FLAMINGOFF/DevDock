@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use serde::Serialize;
 use ts_rs::TS;
 
-use super::access::{containing, verify_in_roots};
+use super::access::verify_in_roots;
 use super::project::{MaterialView, material_view};
 use super::repository::display_under;
 use super::updates::Change;
@@ -15,7 +15,7 @@ use crate::adapters::fs::discover::{FoundFolder, sibling_folders};
 use crate::adapters::fs::listing::FolderEntry;
 use crate::adapters::git::{CommitInfo, GitResult};
 use crate::adapters::sqlite::{FoundMaterial, LinkSeen, ReviewDecision};
-use crate::domain::catalog::{GitAccess, MaterialLink, Project};
+use crate::domain::catalog::{GitAccess, MaterialLink, Project, containing};
 use crate::domain::ids::{MaterialId, ProjectId, RootId};
 use crate::domain::location::PathKey;
 use crate::domain::material::{

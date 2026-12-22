@@ -199,7 +199,8 @@ test('普通目录列出文件，不出现分支、提交和改动', async () =>
 
 test('移除工作区之前列出会删除的记录，有任务在运行时不移除', async () => {
   const desk = new Desk()
-  desk.on('root_usage', () => ({ projects: 1, bookmarks: 2, tasks: 3, reviews: 4 }))
+  const usage = { projects: 1, bookmarks: 2, tasks: 3, reviews: 4, detachedBookmarks: 0 }
+  desk.on('root_usage', () => usage)
   desk.on('remove_root', () => {
     throw failure('RUN_ACTIVE', '还有任务在运行。请先停止它。')
   })
@@ -209,6 +210,7 @@ test('移除工作区之前列出会删除的记录，有任务在运行时不�
   const dialog = screen.getByRole('dialog', { name: '移除工作区' })
   const listed = /1 个项目、3 个任务、2 个书签、4 条确认、忽略或手工添加过的资料关联/
   expect(await within(dialog).findByText(listed)).toBeVisible()
+  expect(within(dialog).queryByText(/其他工作区/)).toBeNull()
   await user.click(within(dialog).getByRole('button', { name: '移除' }))
   expect(await within(dialog).findByText(/还有任务在运行/)).toBeVisible()
 
@@ -220,13 +222,27 @@ test('移除工作区之前列出会删除的记录，有任务在运行时不�
   expect(desk.got('remove_root')).toHaveLength(2)
 })
 
+test('其他工作区的书签会失去这里的资料时，移除之前也要说明', async () => {
+  const desk = new Desk()
+  const usage = { projects: 1, bookmarks: 0, tasks: 0, reviews: 1, detachedBookmarks: 2 }
+  desk.on('root_usage', () => usage)
+  const user = desk.open()
+  await user.click(await screen.findByRole('button', { name: 'work' }))
+  await user.click(await screen.findByRole('button', { name: '移除工作区…' }))
+  expect(
+    await screen.findByText(
+      '其他工作区还有 2 个书签用到这里的资料。书签会保留，但不再记得是哪份资料和哪个文件。',
+    ),
+  ).toBeVisible()
+})
+
 test('移除工作区或项目的途中去了别处，就留在那里', async () => {
   const other = card({ id: 'other', name: '别处' })
   const desk = new Desk({ overview: overview({ projects: [card(), other] }) })
   desk.on('get_project', ({ projectId }) =>
     project(projectId === 'other' ? { project: other } : {}),
   )
-  const usage = { projects: 1, bookmarks: 0, tasks: 0, reviews: 0 }
+  const usage = { projects: 1, bookmarks: 0, tasks: 0, reviews: 0, detachedBookmarks: 0 }
   desk.on('root_usage', () => usage)
   const removing = Promise.withResolvers<void>()
   const hiding = Promise.withResolvers<void>()

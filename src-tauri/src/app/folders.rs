@@ -3,11 +3,10 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use super::access::containing;
 use super::{App, blocking};
 use crate::adapters::fs::listing::{Listing, MAX_ENTRIES, first_level};
 use crate::adapters::fs::{self, Presence};
-use crate::domain::catalog::Root;
+use crate::domain::catalog::{Root, containing};
 use crate::domain::ids::ProjectId;
 use crate::domain::location::PathKey;
 use crate::error::{AppError, AppResult};

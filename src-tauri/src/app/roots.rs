@@ -6,14 +6,13 @@ use std::path::{Component, Path};
 use serde::Serialize;
 use ts_rs::TS;
 
-use super::access::containing;
 use super::repository::display_under;
 use super::updates::Change;
 use super::{App, blocking};
 use crate::adapters::fs;
 use crate::adapters::fs::discover::{describe, membership};
-use crate::adapters::sqlite::{NewProject, Rehome};
-use crate::domain::catalog::{Catalog, Project, Root};
+use crate::adapters::sqlite::NewProject;
+use crate::domain::catalog::{Project, Root, containing};
 use crate::domain::ids::RootId;
 use crate::domain::location::PathKey;
 use crate::error::{AppError, AppResult, ErrorCode};
@@ -35,8 +34,10 @@ pub struct RootUsage {
     pub projects: usize,
     pub bookmarks: usize,
     pub tasks: usize,
-    /// 用户确认、忽略或手工添加过的资料关联。
+    /// 用户确认、忽略或手工添加过的资料关联，包括其他工作区的项目引用这里资料的那些。
     pub reviews: usize,
+    /// 其他工作区的书签里，会保留下来、但不再带着资料和文件的。
+    pub detached_bookmarks: usize,
 }
 
 impl App {
@@ -114,75 +115,27 @@ impl App {
 
     pub async fn root_usage(&self, root: &RootId) -> AppResult<RootUsage> {
         let catalog = self.store.catalog().await?;
-        let rehome = rehome(&catalog, root);
-        let removed = |project: &Project| {
-            &project.root_id == root && !rehome.projects.iter().any(|(id, _)| id == &project.id)
-        };
-        let projects: Vec<_> = catalog
-            .projects
-            .iter()
-            .filter(|item| removed(item))
-            .collect();
-        let belongs = |id| projects.iter().any(|project| &project.id == id);
+        let removal = catalog.removal(root);
+        let gone = |project| removal.projects.contains(project);
+        let (bookmarks, tasks, links) = (&catalog.bookmarks, &catalog.tasks, &catalog.links);
         Ok(RootUsage {
-            projects: projects.len(),
-            bookmarks: catalog
-                .bookmarks
+            projects: removal.projects.len(),
+            bookmarks: bookmarks.iter().filter(|it| gone(&it.project_id)).count(),
+            tasks: tasks.iter().filter(|it| gone(&it.project_id)).count(),
+            reviews: links
                 .iter()
-                .filter(|item| belongs(&item.project_id))
+                .filter(|link| link.is_decided() && removal.takes(link))
                 .count(),
-            tasks: catalog
-                .tasks
-                .iter()
-                .filter(|item| belongs(&item.project_id))
-                .count(),
-            reviews: catalog
-                .links
-                .iter()
-                .filter(|link| link.is_decided() && belongs(&link.project_id))
-                .count(),
+            detached_bookmarks: bookmarks.iter().filter(|it| removal.detaches(it)).count(),
         })
     }
 
     /// 从列表移除工作区。只删除 DevDock 的记录，磁盘文件不变。
     pub async fn remove_root(&self, root: &RootId) -> AppResult<()> {
         self.scans.cancel(root);
-        let catalog = self.store.catalog().await?;
-        self.store.remove_root(root, rehome(&catalog, root)).await?;
+        self.store.remove_root(root).await?;
         self.session.lock().unwrap().reports.remove(root);
         self.updates.publish(Change::Catalog);
         Ok(())
-    }
-}
-
-/// 工作区互相嵌套时，仍位于其他工作区内的项目和资料不随这个工作区一起删除。
-fn rehome(catalog: &Catalog, removed: &RootId) -> Rehome {
-    let others: Vec<Root> = catalog
-        .roots
-        .iter()
-        .filter(|root| &root.id != removed)
-        .cloned()
-        .collect();
-    let mut materials: Vec<_> = catalog
-        .links
-        .iter()
-        .filter(|link| &link.root_id == removed)
-        .filter_map(|link| {
-            let home = containing(&others, &link.key)?;
-            Some((link.material_id.clone(), home.id.clone()))
-        })
-        .collect();
-    materials.dedup();
-    Rehome {
-        projects: catalog
-            .projects
-            .iter()
-            .filter(|project| &project.root_id == removed)
-            .filter_map(|project| {
-                let home = containing(&others, &project.key)?;
-                Some((project.id.clone(), home.id.clone()))
-            })
-            .collect(),
-        materials,
     }
 }

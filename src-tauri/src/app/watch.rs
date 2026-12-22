@@ -12,12 +12,12 @@ use tokio::sync::Notify;
 use tokio::task::JoinSet;
 use tokio::time::{Instant, sleep_until};
 
-use super::access::{containing, verify_in_roots};
+use super::access::verify_in_roots;
 use super::updates::Change;
 use super::{App, blocking};
 use crate::adapters::fs::watch::{Depth, FolderWatch, Seen};
 use crate::adapters::fs::{self};
-use crate::domain::catalog::{Catalog, GitAccess};
+use crate::domain::catalog::{Catalog, GitAccess, containing};
 use crate::domain::ids::{ProjectId, RootId, WorktreeId};
 use crate::domain::location::PathKey;
 use crate::error::{AppError, AppResult};

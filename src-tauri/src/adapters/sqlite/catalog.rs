@@ -8,7 +8,7 @@ use super::{
     ProjectStore, ScanWriter, StoreError, StoreResult, bookmarks, materials, relocate, tasks,
 };
 use crate::domain::catalog::{Catalog, GitAccess, Membership, Project, Root, Worktree};
-use crate::domain::ids::{MaterialId, ProjectId, RepositoryId, RootId, WorktreeId};
+use crate::domain::ids::{ProjectId, RepositoryId, RootId, WorktreeId};
 use crate::domain::location::PathKey;
 use crate::domain::marker::Marker;
 use crate::domain::oid::Oid;
@@ -78,27 +78,10 @@ pub struct ProjectEdit {
     pub hidden: Option<bool>,
 }
 
-/// 移除工作区时，仍位于其他工作区内的内容改挂到那个工作区。
-#[derive(Debug, Clone, Default)]
-pub struct Rehome {
-    pub projects: Vec<(ProjectId, RootId)>,
-    pub materials: Vec<(MaterialId, RootId)>,
-}
-
 impl ProjectStore {
     /// 一次读出全部登记内容。
     pub async fn catalog(&self) -> StoreResult<Catalog> {
-        self.read(|tx| {
-            Ok(Catalog {
-                roots: roots(tx)?,
-                projects: projects(tx)?,
-                worktrees: all_worktrees(tx)?,
-                links: materials::all(tx)?,
-                tasks: tasks::all(tx)?,
-                bookmarks: bookmarks::all(tx)?,
-            })
-        })
-        .await
+        self.read(catalog).await
     }
 
     pub async fn roots(&self) -> StoreResult<Vec<Root>> {
@@ -137,10 +120,10 @@ impl ProjectStore {
         .await
     }
 
-    /// 从列表移除一个工作区及其全部记录。磁盘上的文件不受影响。
-    pub async fn remove_root(&self, id: &RootId, rehome: Rehome) -> StoreResult<()> {
+    /// 从列表移除一个工作区及其全部记录，范围见 [`Catalog::removal`]。磁盘上的文件不受影响。
+    pub async fn remove_root(&self, id: &RootId) -> StoreResult<()> {
         let id = id.clone();
-        self.write(move |tx| remove_root(tx, &id, &rehome)).await
+        self.write(move |tx| remove_root(tx, &id)).await
     }
 
     pub async fn projects(&self) -> StoreResult<Vec<Project>> {
@@ -363,6 +346,17 @@ const SELECT_PROJECT: &str = "SELECT id, root_id, path_key, display_path, name, 
 const SELECT_WORKTREE: &str = "SELECT id, project_id, path_key, display_path, branch,
     head_oid, checked_ms FROM worktrees";
 
+fn catalog(tx: &Transaction<'_>) -> StoreResult<Catalog> {
+    Ok(Catalog {
+        roots: roots(tx)?,
+        projects: projects(tx)?,
+        worktrees: all_worktrees(tx)?,
+        links: materials::all(tx)?,
+        tasks: tasks::all(tx)?,
+        bookmarks: bookmarks::all(tx)?,
+    })
+}
+
 fn roots(tx: &Transaction<'_>) -> StoreResult<Vec<Root>> {
     collect(
         tx,
@@ -396,14 +390,16 @@ fn all_worktrees(tx: &Transaction<'_>) -> StoreResult<Vec<Worktree>> {
     )
 }
 
-fn remove_root(tx: &Transaction<'_>, id: &RootId, rehome: &Rehome) -> StoreResult<()> {
-    for (project, root) in &rehome.projects {
+fn remove_root(tx: &Transaction<'_>, id: &RootId) -> StoreResult<()> {
+    let removal = catalog(tx)?.removal(id);
+    // 先改挂要留下的。之后仍挂在这个工作区的，就是要移除的。
+    for (project, root) in &removal.rehomed_projects {
         tx.execute(
             "UPDATE projects SET root_id = ?2 WHERE id = ?1",
             [project.as_str(), root.as_str()],
         )?;
     }
-    for (material, root) in &rehome.materials {
+    for (material, root) in &removal.rehomed_materials {
         tx.execute(
             "UPDATE materials SET root_id = ?2 WHERE id = ?1",
             [material.as_str(), root.as_str()],

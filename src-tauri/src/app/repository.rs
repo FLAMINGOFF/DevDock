@@ -2,14 +2,14 @@
 
 use std::path::Path;
 
-use super::access::{containing, require_git, verify_in_roots};
+use super::access::{require_git, verify_in_roots};
 use super::open::within;
 use super::updates::Change;
 use super::{App, blocking};
 use crate::adapters::fs::{self, discover};
 use crate::adapters::git::ListedWorktree;
 use crate::adapters::sqlite::{FoundRepository, FoundWorktree};
-use crate::domain::catalog::{Project, Root};
+use crate::domain::catalog::{Project, Root, containing};
 use crate::domain::ids::ProjectId;
 use crate::domain::location::PathKey;
 use crate::domain::scan::Generation;

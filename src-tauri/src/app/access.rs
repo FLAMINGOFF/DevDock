@@ -11,7 +11,7 @@ use ts_rs::TS;
 use super::updates::Change;
 use super::{App, blocking};
 use crate::adapters::fs::{self, discover};
-use crate::domain::catalog::{GitAccess, Project, Root};
+use crate::domain::catalog::{GitAccess, Project, Root, containing};
 use crate::domain::ids::{ProjectId, WorktreeId};
 use crate::domain::location::PathKey;
 use crate::domain::scan::Generation;
@@ -183,11 +183,4 @@ pub(super) async fn verify_in_roots(roots: &[Root], key: &PathKey) -> AppResult<
     };
     let (root, key) = (root.key.clone(), key.clone());
     blocking(move || fs::verify(&root, &key)).await
-}
-
-pub(super) fn containing<'a>(roots: &'a [Root], key: &PathKey) -> Option<&'a Root> {
-    roots
-        .iter()
-        .filter(|root| root.key.contains(key))
-        .max_by_key(|root| root.key.as_str().len())
 }

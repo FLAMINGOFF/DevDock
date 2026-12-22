@@ -1,5 +1,7 @@
 //! 已登记对象：扫描根、项目、工作树、资料关联和书签。
 
+use std::collections::HashSet;
+
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -150,6 +152,44 @@ pub struct BookmarkedTask {
     pub revision: u32,
 }
 
+/// 包含该位置的最深一层工作区。
+pub fn containing<'a>(
+    roots: impl IntoIterator<Item = &'a Root>,
+    key: &PathKey,
+) -> Option<&'a Root> {
+    roots
+        .into_iter()
+        .filter(|root| root.key.contains(key))
+        .max_by_key(|root| root.key.as_str().len())
+}
+
+/// 移除一个工作区会带走什么。确认前的预览和实际删除都按它计算，两边总是一致。
+///
+/// 工作区可以互相嵌套，项目也可以引用其他工作区里的资料，所以项目和资料要分别判断。
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Removal {
+    /// 仍位于其他工作区内的项目和资料，改挂到那个工作区。
+    pub rehomed_projects: Vec<(ProjectId, RootId)>,
+    pub rehomed_materials: Vec<(MaterialId, RootId)>,
+    /// 随工作区一起移除的项目和资料。
+    pub projects: HashSet<ProjectId>,
+    pub materials: HashSet<MaterialId>,
+}
+
+impl Removal {
+    /// 关联的任何一头被移除，关联就不在了。
+    pub fn takes(&self, link: &MaterialLink) -> bool {
+        self.projects.contains(&link.project_id) || self.materials.contains(&link.material_id)
+    }
+
+    /// 书签本身保留，但它引用的资料不在了。
+    pub fn detaches(&self, bookmark: &Bookmark) -> bool {
+        let material = bookmark.material.as_ref();
+        !self.projects.contains(&bookmark.project_id)
+            && material.is_some_and(|material| self.materials.contains(&material.id))
+    }
+}
+
 /// 某一时刻的全部登记内容，各部分来自同一个事务。
 #[derive(Debug, Clone, Default)]
 pub struct Catalog {
@@ -165,6 +205,34 @@ pub struct Catalog {
 impl Catalog {
     pub fn root(&self, id: &RootId) -> Option<&Root> {
         self.roots.iter().find(|root| &root.id == id)
+    }
+
+    /// 移除工作区 `id` 会带走什么。
+    pub fn removal(&self, id: &RootId) -> Removal {
+        let others = || self.roots.iter().filter(|root| &root.id != id);
+        let home = |key| containing(others(), key).map(|root| root.id.clone());
+        let mut removal = Removal::default();
+        for project in self.projects.iter().filter(|item| &item.root_id == id) {
+            match home(&project.key) {
+                Some(root) => removal.rehomed_projects.push((project.id.clone(), root)),
+                None => {
+                    removal.projects.insert(project.id.clone());
+                }
+            }
+        }
+        for link in self.links.iter().filter(|item| &item.root_id == id) {
+            let material = link.material_id.clone();
+            match home(&link.key) {
+                Some(root) => removal.rehomed_materials.push((material, root)),
+                None => {
+                    removal.materials.insert(material);
+                }
+            }
+        }
+        // 同一份资料可能和几个项目都有关联。
+        removal.rehomed_materials.sort_unstable();
+        removal.rehomed_materials.dedup();
+        removal
     }
 
     pub fn project(&self, id: &ProjectId) -> Option<&Project> {

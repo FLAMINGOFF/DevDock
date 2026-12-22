@@ -5,7 +5,6 @@
 use serde::Serialize;
 use ts_rs::TS;
 
-use super::access::containing;
 use super::project::presence_in;
 use super::repository::display_under;
 use super::roots::Place;
@@ -13,7 +12,7 @@ use super::updates::Change;
 use super::{App, blocking};
 use crate::adapters::fs::{self, Presence};
 use crate::adapters::sqlite::Relocation;
-use crate::domain::catalog::{Catalog, GitAccess, Project, Root};
+use crate::domain::catalog::{Catalog, GitAccess, Project, Root, containing};
 use crate::domain::ids::{MaterialId, ProjectId, RootId};
 use crate::domain::location::PathKey;
 use crate::domain::marker::Marker;

@@ -430,9 +430,13 @@ export type RootId = string;
  */
 export type RootUsage = { projects: number, bookmarks: number, tasks: number,
 /**
- * 用户确认、忽略或手工添加过的资料关联。
+ * 用户确认、忽略或手工添加过的资料关联，包括其他工作区的项目引用这里资料的那些。
  */
-reviews: number, };
+reviews: number,
+/**
+ * 其他工作区的书签里，会保留下来、但不再带着资料和文件的。
+ */
+detachedBookmarks: number, };
 
 export type RootView = { id: RootId, path: string,
 /**
