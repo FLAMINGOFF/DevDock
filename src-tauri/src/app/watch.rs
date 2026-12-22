@@ -45,6 +45,16 @@ enum Signal {
     Repository(ProjectId),
     /// 正在显示的工作树里有文件变了。
     Files(ProjectId, WorktreeId),
+    /// 正在显示的目录移走了，或在原处换成了另一个；也可能是监听已经失效。
+    Replaced(Shown),
+}
+
+/// 界面正在显示的内容。
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+struct Shown {
+    turn: u64,
+    project: ProjectId,
+    worktree: Option<WorktreeId>,
 }
 
 #[derive(Default)]
@@ -68,9 +78,13 @@ impl Watching {
         active.turn
     }
 
-    fn install(&self, turn: u64, watch: FolderWatch) {
+    fn is_current(&self, shown: &Shown) -> bool {
+        self.active.lock().unwrap().turn == shown.turn
+    }
+
+    fn install(&self, shown: &Shown, watch: FolderWatch) {
         let mut active = self.active.lock().unwrap();
-        if active.turn == turn {
+        if active.turn == shown.turn {
             active.watch = Some(watch);
         }
     }
@@ -207,6 +221,7 @@ impl App {
                                     rescans.request(root.id);
                                 }
                             }
+                            Signal::Replaced(shown) => self.watch_again(&shown).await,
                             signal => self.announce(signal).await,
                         }
                     }
@@ -306,63 +321,88 @@ impl App {
         id: &ProjectId,
         worktree: Option<&WorktreeId>,
     ) -> AppResult<()> {
-        let turn = self.watching.begin();
-        let project = self.store.project(id).await?;
+        let shown = Shown {
+            turn: self.watching.begin(),
+            project: id.clone(),
+            worktree: worktree.cloned(),
+        };
+        let watch = self.watch_shown(&shown).await?;
+        self.watching.install(&shown, watch);
+        Ok(())
+    }
+
+    /// 系统的监听跟着目录本身，不跟着它的位置。原处换成另一个目录之后要重新监听。
+    async fn watch_again(&self, shown: &Shown) {
+        if !self.watching.is_current(shown) {
+            return;
+        }
+        // 目录可能还没有重新出现。这时保留原来的监听，它也看着上级目录，出现时会再来一次。
+        if let Ok(watch) = self.watch_shown(shown).await {
+            self.watching.install(shown, watch);
+        }
+        // 重新监听之前的变化没有人看到，所以完整地读一遍。
+        let inbox = &self.watching.inbox;
+        inbox.put(Signal::Repository(shown.project.clone()));
+    }
+
+    async fn watch_shown(&self, shown: &Shown) -> AppResult<FolderWatch> {
+        let project = self.store.project(&shown.project).await?;
         let roots = self.store.roots().await?;
-        let inbox = Arc::clone(&self.watching.inbox);
-        let id = id.clone();
-        let watch = match worktree {
-            Some(worktree) if project.git_access == GitAccess::Allowed => {
-                let tree = self.git_scope(&id, Some(worktree)).await?.dir;
-                let common = self.git().identify(&tree).await?.common_dir;
-                let worktree = worktree.clone();
-                blocking(move || {
-                    // 链接工作树的提交和分支记录在主仓库里。它不在工作区内时不监听。
-                    let common = fs::locate(&common)
-                        .ok()
-                        .filter(|key| containing(&roots, key).is_some())
-                        .map(|key| key.as_path().to_path_buf())
-                        .filter(|dir| !dir.starts_with(&tree));
-                    let dirs: Vec<_> = std::iter::once(tree.clone())
-                        .chain(common.clone())
-                        .collect();
-                    let mut watch = FolderWatch::new(move |seen| {
-                        let files = Signal::Files(id.clone(), worktree.clone());
-                        let repository = Signal::Repository(id.clone());
-                        match seen {
-                            Seen::Entry(path) | Seen::Content(path) => {
-                                match area(&tree, common.as_deref(), path) {
-                                    Some(Area::Files) => inbox.put(files),
-                                    Some(Area::Repository) => inbox.put(repository),
-                                    None => {}
-                                }
-                            }
-                            Seen::Lost => {
-                                inbox.put(files);
-                                inbox.put(repository);
-                            }
-                        }
-                    })?;
-                    for dir in dirs {
-                        watch.add(&dir, Depth::Tree)?;
-                    }
-                    Ok::<_, AppError>(watch)
-                })
-                .await?
+        let id = project.id.clone();
+        let repository = Signal::Repository(id.clone());
+        let (dir, common, files) = match &shown.worktree {
+            Some(tree) if project.git_access == GitAccess::Allowed => {
+                let dir = self.git_scope(&id, Some(tree)).await?.dir;
+                let common = self.git().identify(&dir).await?.common_dir;
+                (dir, Some(common), Signal::Files(id, tree.clone()))
             }
             _ => {
                 let dir = verify_in_roots(&roots, &project.key).await?;
-                blocking(move || {
-                    let mut watch =
-                        FolderWatch::new(move |_| inbox.put(Signal::Folder(id.clone())))?;
-                    watch.add(&dir, Depth::Entries)?;
-                    Ok::<_, AppError>(watch)
-                })
-                .await?
+                (dir, None, Signal::Folder(id))
             }
         };
-        self.watching.install(turn, watch);
-        Ok(())
+        let replaced = Signal::Replaced(shown.clone());
+        let inbox = Arc::clone(&self.watching.inbox);
+        blocking(move || {
+            let inside = |dir: &PathBuf| {
+                PathKey::from_canonical(dir).is_some_and(|key| containing(&roots, &key).is_some())
+            };
+            let depth = common.as_ref().map_or(Depth::Entries, |_| Depth::Tree);
+            // 链接工作树的提交和分支记录在主仓库里。它不在工作区内时不监听。
+            let common = common
+                .and_then(|common| fs::locate(&common).ok())
+                .map(|key| key.as_path().to_path_buf())
+                .filter(|common| inside(common) && !common.starts_with(&dir));
+            let parent = dir.parent().unwrap_or(&dir).to_path_buf();
+
+            let (place, shared) = (dir.clone(), common.clone());
+            let (marker, siblings) = (dir.join(".git"), parent.clone());
+            let mut watch = FolderWatch::new(move |seen| match seen {
+                Seen::Lost => inbox.put(replaced.clone()),
+                Seen::Entry(path) if path == place => inbox.put(replaced.clone()),
+                // 普通目录里建立了仓库，或者仓库没有了。重新扫描才知道现在是什么项目。
+                Seen::Entry(path) if path == marker => {
+                    inbox.put(Signal::Entries(siblings.clone()));
+                }
+                Seen::Entry(path) | Seen::Content(path) => {
+                    match area(&place, shared.as_deref(), path) {
+                        Some(Area::Files) => inbox.put(files.clone()),
+                        Some(Area::Repository) => inbox.put(repository.clone()),
+                        None => {}
+                    }
+                }
+            })?;
+            watch.add(&dir, depth)?;
+            if let Some(common) = common {
+                watch.add(&common, Depth::Tree)?;
+            }
+            // 目录移走和重新出现要从上级目录才能看到。看不到也不影响其余部分。
+            if inside(&parent) {
+                let _ = watch.add(&parent, Depth::Entries);
+            }
+            Ok::<_, AppError>(watch)
+        })
+        .await
     }
 
     /// 界面离开了项目页。
@@ -397,17 +437,17 @@ enum Area {
     Repository,
 }
 
-/// 变化落在工作树的文件里，还是仓库的元数据里。无关紧要的内部文件返回空。
+/// 变化落在工作树的文件里，还是仓库的元数据里。无关紧要的内部文件和旁边的目录返回空。
 fn area(tree: &Path, common: Option<&Path>, path: &Path) -> Option<Area> {
     if let Some(inner) = common.and_then(|common| path.strip_prefix(common).ok()) {
         return git_area(inner);
     }
-    let inner = path.strip_prefix(tree).unwrap_or(path);
-    let mut parts = inner.components();
-    match parts.next() {
-        Some(first) if first.as_os_str() == ".git" => git_area(parts.as_path()),
-        _ => Some(Area::Files),
+    let mut parts = path.strip_prefix(tree).ok()?.components();
+    let first = parts.next()?;
+    if first.as_os_str() == ".git" {
+        return git_area(parts.as_path());
     }
+    Some(Area::Files)
 }
 
 fn git_area(inner: &Path) -> Option<Area> {
@@ -451,6 +491,9 @@ mod tests {
             ".git/worktrees/app-b/logs/HEAD",
         ] {
             assert_eq!(at(noise), None, "{noise}");
+        }
+        for elsewhere in ["/work/app", "/work/app-old/a.txt", "/work/b.txt"] {
+            assert_eq!(area(tree, None, Path::new(elsewhere)), None, "{elsewhere}");
         }
     }
 

@@ -12,6 +12,7 @@ use devdock_core::app::{
     BookmarkDraft, Change, HitKind, OpenTarget, Revision, Subscription, VersionCheck,
 };
 use devdock_core::domain::ids::{MaterialId, ProjectId, RootId, WorktreeId};
+use devdock_core::domain::marker::Marker;
 use devdock_core::domain::material::{LinkState, Resolution};
 use devdock_core::{App, ErrorCode};
 use support::*;
@@ -626,6 +627,11 @@ async fn settle(updates: &mut Subscription) {
     {}
 }
 
+/// 这个工作区的一轮扫描结束。
+fn scanned(root: &RootId) -> impl Fn(&Change) -> bool {
+    move |change| matches!(change, Change::Scan { root_id, running: false } if root_id == root)
+}
+
 #[tokio::test]
 async fn changes_on_disk_show_up_without_a_manual_refresh() {
     let bench = Bench::new();
@@ -637,14 +643,7 @@ async fn changes_on_disk_show_up_without_a_manual_refresh() {
     let trees = app.worktrees(&project.id).await.unwrap();
     let mut updates = app.subscribe();
     let follower = tokio::spawn(Arc::clone(&app).follow_changes());
-    until(&mut updates, |change| {
-        change
-            == &Change::Scan {
-                root_id: root.clone(),
-                running: false,
-            }
-    })
-    .await;
+    until(&mut updates, scanned(&root)).await;
     settle(&mut updates).await;
 
     let edited = |tree: &WorktreeId| {
@@ -699,8 +698,74 @@ async fn changes_on_disk_show_up_without_a_manual_refresh() {
     until(&mut updates, |change| change == &Change::Catalog).await;
     assert!(known(&app, &root).await.contains(&"新项目".to_owned()));
 
+    // 在这个普通目录里建立仓库。
+    let plain = project_at(&app, "新项目").await;
+    settle(&mut updates).await;
+    app.watch_project(&plain.id, None).await.unwrap();
+    bench.repo("新项目");
+    until(&mut updates, scanned(&root)).await;
+    let markers = app.project(&plain.id).await.unwrap().markers;
+    assert!(markers.contains(&Marker::Git), "{markers:?}");
+
     app.unwatch_project();
     follower.abort();
+}
+
+/// 正在显示的目录被删掉或移走，随后在原处重新建立。
+async fn put_back_in_place(git: bool, moved: bool) {
+    let bench = Bench::new();
+    let dir = bench.folder("App", &["go.mod"]);
+    let app = Arc::new(bench.open());
+    let (root, project) = if git {
+        Repo::init(dir.clone()).commit("一", &[]);
+        scan_allowing(&app, &bench.work(), "App").await
+    } else {
+        let root = add_root(&app, &bench.work()).await;
+        scan(&app, &root).await;
+        (root, project_at(&app, "App").await)
+    };
+    let trees = app.worktrees(&project.id).await.unwrap();
+    let tree = trees.first().map(|tree| tree.id.clone());
+    let mut updates = app.subscribe();
+    let follower = tokio::spawn(Arc::clone(&app).follow_changes());
+    until(&mut updates, scanned(&root)).await;
+    settle(&mut updates).await;
+    app.watch_project(&project.id, tree.as_ref()).await.unwrap();
+
+    if moved {
+        std::fs::rename(&dir, bench.work().join("App-旧")).unwrap();
+    } else {
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+    bench.folder("App", &["package.json"]);
+    let head = git.then(|| Repo::init(dir.clone()).commit("重新开始", &[]));
+    // 通知只说明有变化，一直等到读出新仓库的提交。
+    if let Some(head) = head {
+        while app.worktrees(&project.id).await.unwrap()[0].head.as_ref() != Some(&head) {
+            until(&mut updates, |change| {
+                matches!(change, Change::Project { .. })
+            })
+            .await;
+        }
+    }
+    settle(&mut updates).await;
+
+    write(&dir, "b.txt", "改动\n");
+    until(&mut updates, |change| {
+        matches!(change, Change::Project { .. } | Change::Worktree { .. })
+    })
+    .await;
+    follower.abort();
+}
+
+#[tokio::test]
+async fn a_folder_put_back_in_place_is_still_followed() {
+    tokio::join!(
+        put_back_in_place(true, false),
+        put_back_in_place(true, true),
+        put_back_in_place(false, false),
+        put_back_in_place(false, true),
+    );
 }
 
 #[tokio::test]
@@ -711,17 +776,10 @@ async fn a_folder_moved_right_after_startup_is_still_noticed() {
     let root = add_root(&app, &bench.work()).await;
     let mut updates = app.subscribe();
     let follower = tokio::spawn(Arc::clone(&app).follow_changes());
-    let scanned = |change: &Change| {
-        change
-            == &Change::Scan {
-                root_id: root.clone(),
-                running: false,
-            }
-    };
-    until(&mut updates, scanned).await;
+    until(&mut updates, scanned(&root)).await;
     // 紧接着第一轮扫描移走目录，此时还没有等到任何一次安静期。
     std::fs::rename(bench.work().join("App"), bench.work().join("App2")).unwrap();
-    until(&mut updates, scanned).await;
+    until(&mut updates, scanned(&root)).await;
     let overview = app.overview().await.unwrap();
     let app_card = |name: &str| overview.projects.iter().find(|card| card.folder == name);
     assert!(app_card("App").unwrap().missing);
