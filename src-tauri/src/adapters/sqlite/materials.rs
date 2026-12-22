@@ -1,0 +1,200 @@
+//! 资料目录与提交的关联。
+//!
+//! 扫描器只能写入候选。确认与忽略只经由 [`ProjectStore::review`]，重扫永远不会覆盖。
+
+use rusqlite::{OptionalExtension, Row, Transaction, params};
+use serde::{Deserialize, Serialize};
+
+use super::catalog::{collect, oid, unknown_value};
+use super::{ProjectStore, ScanWriter, StoreError, StoreResult};
+use crate::domain::catalog::MaterialLink;
+use crate::domain::ids::{MaterialId, ProjectId, RootId};
+use crate::domain::location::PathKey;
+use crate::domain::material::LinkState;
+use crate::domain::oid::Oid;
+
+/// 扫描得到的一条候选证据。
+#[derive(Debug, Clone)]
+pub struct FoundMaterial {
+    pub root_id: RootId,
+    pub key: PathKey,
+    pub display_path: String,
+    pub hint: String,
+    pub oid: Option<Oid>,
+}
+
+/// 用户做决定时界面上显示的内容。写入前会再次比对，防止覆盖已经变化的记录。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LinkSeen {
+    pub state: LinkState,
+    pub oid: Option<Oid>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum ReviewDecision {
+    /// 确认指向某个已核实存在的提交。
+    Confirm {
+        oid: Oid,
+    },
+    Ignore,
+    /// 撤销确认或恢复已忽略的建议。
+    Reopen,
+}
+
+impl ProjectStore {
+    pub async fn links(&self, project: &ProjectId) -> StoreResult<Vec<MaterialLink>> {
+        let project = project.clone();
+        self.read(move |tx| {
+            collect(
+                tx,
+                &format!("{SELECT_LINK} WHERE l.project_id = ?1 ORDER BY m.path_key"),
+                [project.as_str()],
+                link_from_row,
+            )
+        })
+        .await
+    }
+
+    pub async fn link(
+        &self,
+        project: &ProjectId,
+        material: &MaterialId,
+    ) -> StoreResult<MaterialLink> {
+        let (project, material) = (project.clone(), material.clone());
+        self.read(move |tx| link(tx, &project, &material)).await
+    }
+
+    /// 记录用户的决定。只要记录和 `seen` 不一致就拒绝，要求先刷新。
+    pub async fn review(
+        &self,
+        project: &ProjectId,
+        material: &MaterialId,
+        seen: LinkSeen,
+        decision: ReviewDecision,
+    ) -> StoreResult<MaterialLink> {
+        let (project, material) = (project.clone(), material.clone());
+        self.write(move |tx| {
+            let current = link(tx, &project, &material)?;
+            if current.state != seen.state || current.oid != seen.oid {
+                return Err(StoreError::Stale);
+            }
+            let (state, oid) = match decision {
+                ReviewDecision::Confirm { oid } => (LinkState::Confirmed, Some(oid)),
+                ReviewDecision::Ignore => (LinkState::Ignored, current.oid),
+                ReviewDecision::Reopen => (LinkState::Candidate, current.oid),
+            };
+            tx.execute(
+                "UPDATE material_links SET state = ?3, full_oid = ?4
+                 WHERE project_id = ?1 AND material_id = ?2",
+                params![
+                    project.as_str(),
+                    material.as_str(),
+                    state.as_str(),
+                    oid.as_ref().map(Oid::as_str)
+                ],
+            )?;
+            link(tx, &project, &material)
+        })
+        .await
+    }
+}
+
+impl ScanWriter<'_> {
+    /// 写入一个项目本轮的全部候选。`checked` 是本轮实际检查过的目录。
+    ///
+    /// 检查过但不再构成候选的旧建议会被收回。没检查到的目录、已确认和已忽略的关联、
+    /// 以及被书签引用的记录都不动。
+    pub async fn apply_materials(
+        &self,
+        project: &ProjectId,
+        checked: Vec<PathKey>,
+        found: Vec<FoundMaterial>,
+    ) -> StoreResult<()> {
+        let project = project.clone();
+        self.write(move |tx| {
+            for item in &found {
+                upsert_candidate(tx, &project, item)?;
+            }
+            for key in checked {
+                if found.iter().any(|item| item.key == key) {
+                    continue;
+                }
+                tx.execute(
+                    "DELETE FROM material_links WHERE project_id = ?1 AND state = 'candidate'
+                     AND material_id = (SELECT id FROM materials WHERE path_key = ?2)
+                     AND NOT EXISTS (SELECT 1 FROM bookmarks b
+                       WHERE b.project_id = material_links.project_id
+                       AND b.material_id = material_links.material_id)",
+                    [project.as_str(), key.as_str()],
+                )?;
+            }
+            Ok(())
+        })
+        .await
+    }
+}
+
+const SELECT_LINK: &str = "SELECT l.material_id, l.project_id, m.root_id, m.path_key,
+    m.display_path, l.rev_hint, l.full_oid, l.state
+    FROM material_links l JOIN materials m ON m.id = l.material_id";
+
+fn upsert_candidate(
+    tx: &Transaction<'_>,
+    project: &ProjectId,
+    item: &FoundMaterial,
+) -> StoreResult<()> {
+    tx.execute(
+        "INSERT INTO materials (id, root_id, path_key, display_path) VALUES (?1, ?2, ?3, ?4)
+         ON CONFLICT(path_key) DO NOTHING",
+        params![
+            MaterialId::new().as_str(),
+            item.root_id.as_str(),
+            item.key.as_str(),
+            item.display_path
+        ],
+    )?;
+    tx.execute(
+        "INSERT INTO material_links (material_id, project_id, rev_hint, full_oid)
+         SELECT id, ?2, ?3, ?4 FROM materials WHERE path_key = ?1
+         ON CONFLICT(project_id, material_id) DO UPDATE
+           SET rev_hint = excluded.rev_hint, full_oid = excluded.full_oid
+           WHERE state = 'candidate'",
+        params![
+            item.key.as_str(),
+            project.as_str(),
+            item.hint,
+            item.oid.as_ref().map(Oid::as_str)
+        ],
+    )?;
+    Ok(())
+}
+
+fn link(
+    tx: &Transaction<'_>,
+    project: &ProjectId,
+    material: &MaterialId,
+) -> StoreResult<MaterialLink> {
+    tx.query_row(
+        &format!("{SELECT_LINK} WHERE l.project_id = ?1 AND l.material_id = ?2"),
+        [project.as_str(), material.as_str()],
+        link_from_row,
+    )
+    .optional()?
+    .ok_or(StoreError::NotFound("资料"))
+}
+
+fn link_from_row(row: &Row<'_>) -> rusqlite::Result<MaterialLink> {
+    let state: String = row.get(7)?;
+    Ok(MaterialLink {
+        material_id: MaterialId::from(row.get::<_, String>(0)?),
+        project_id: ProjectId::from(row.get::<_, String>(1)?),
+        root_id: RootId::from(row.get::<_, String>(2)?),
+        key: PathKey::from_stored(row.get(3)?),
+        display_path: row.get(4)?,
+        hint: row.get(5)?,
+        oid: oid(row, 6)?,
+        state: LinkState::parse(&state).ok_or_else(|| unknown_value("state"))?,
+    })
+}
