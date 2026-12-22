@@ -472,6 +472,7 @@ main > header {
 .preview {
   display: grid;
   gap: 8px;
+  scroll-margin-block: 14px;
   padding: 10px 12px;
   border-radius: 7px;
   background: var(--rail);

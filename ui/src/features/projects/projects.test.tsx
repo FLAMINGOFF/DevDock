@@ -1,5 +1,5 @@
 import { screen, waitFor, within } from '@testing-library/react'
-import { expect, test } from 'vitest'
+import { expect, test, vi } from 'vitest'
 import type { ScanReport } from '../../bridge/types'
 import { Desk, failure } from '../../test/desk'
 import { card, NOW, overview, project, root, tree } from '../../test/fixtures'
@@ -174,9 +174,11 @@ test('普通目录列出文件，不出现分支、提交和改动', async () =>
   ])
   expect(screen.queryByRole('button', { name: '图.png' })).toBeNull()
 
+  const scrolled = vi.spyOn(Element.prototype, 'scrollIntoView')
   await user.click(screen.getByRole('button', { name: '计划.md' }))
   // 内容只按文字显示，标记不会变成页面元素。
   expect(await screen.findByText(/<b>先写测试<\/b>/)).toBeVisible()
+  expect(scrolled.mock.contexts).toEqual([screen.getByRole('region', { name: '预览 计划.md' })])
   expect(desk.got('refresh_project')).toEqual([])
 })
 

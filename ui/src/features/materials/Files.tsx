@@ -1,4 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
+import { useEffect, useRef } from 'react'
 import { useOpen } from '../../app/notice'
 import { useSpace } from '../../bridge/space'
 import type { FolderEntry, OpenTarget } from '../../bridge/types'
@@ -58,7 +59,9 @@ export function Files({ entries, truncated, target, file, onFile }: Props) {
         ))}
       </ul>
       {truncated && <p className="cap">内容较多，只列出前 {count(entries.length)} 项。</p>}
-      {file !== null && <Preview name={file} target={target(file)} onClose={() => onFile(null)} />}
+      {file !== null && (
+        <Preview key={file} name={file} target={target(file)} onClose={() => onFile(null)} />
+      )}
     </>
   )
 }
@@ -72,8 +75,14 @@ function Preview(props: { name: string; target: OpenTarget; onClose: () => void 
     queryKey: [space, 'project', target.projectId, 'preview', target],
     queryFn: () => api.previewFile(target),
   })
+  const section = useRef<HTMLElement>(null)
+  const loaded = !preview.isPending
+  // 预览在文件列表下面，窗口不高时会落在看不见的地方。
+  useEffect(() => {
+    if (loaded) section.current?.scrollIntoView({ block: 'nearest' })
+  }, [loaded])
   return (
-    <section className="preview" aria-label={`预览 ${name}`}>
+    <section ref={section} className="preview" aria-label={`预览 ${name}`}>
       <div className="line">
         <b>{name}</b>
         <div className="bar">
