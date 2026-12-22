@@ -79,7 +79,10 @@ export class Workspace {
 
   git(folder, ...args) {
     const options = { cwd: join(this.path, folder), env: { ...process.env, ...AUTHOR } }
-    return execFileSync('git', args, options).toString().trim()
+    // Git for Windows 默认会转换换行，并逐个文件提醒一遍。
+    return execFileSync('git', ['-c', 'core.autocrlf=false', ...args], options)
+      .toString()
+      .trim()
   }
 
   init(folder) {

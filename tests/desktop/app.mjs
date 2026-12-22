@@ -279,10 +279,15 @@ do {
 } until ($owner -eq ${pid})
 ${ACTIONS[action]}
 `
+  return powershell(script)
+}
+
+/** 执行一段 PowerShell，返回它的输出。 */
+export function powershell(script) {
   const encoded = Buffer.from(script, 'utf16le').toString('base64')
   const options = { encoding: 'utf8' }
   const result = spawnSync('powershell', ['-NoProfile', '-EncodedCommand', encoded], options)
-  if (result.status !== 0) throw new Error(`窗口操作失败：${result.error ?? result.stderr}`)
+  if (result.status !== 0) throw new Error(`PowerShell 出错：${result.error ?? result.stderr}`)
   return result.stdout.trim()
 }
 

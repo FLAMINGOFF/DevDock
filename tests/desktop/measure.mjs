@@ -1,15 +1,16 @@
 //! 用真实窗口测量设计稿里的性能目标，结果以表格输出。
 //!
-//! 用法：node tests/desktop/measure.mjs [次数]
+//! 用法：node tests/desktop/measure.mjs [次数]，冷启动需要管理员权限。
 //!
 //! 工作区现场生成：100 个 Git 仓库，每个 1,000 个文件，全部允许读取。这里只报告数字，不判断是否
 //! 达标，因为结果取决于机器。
 
-import { appendFileSync, cpSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
+import { appendFileSync, cpSync, writeFileSync } from 'node:fs'
 import { cpus, totalmem, version } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
-import { launch } from './app.mjs'
+import { launch, powershell, windows } from './app.mjs'
 import { Workspace } from './workspace.mjs'
 
 const PROJECTS = 100
@@ -49,6 +50,35 @@ const SHOWN = `
   return performance.timeOrigin + mark.startTime
 `
 
+/** 取得权限之后，依次写出改动过的页面、清空备用列表。 */
+const DROP_CACHE = `
+$ErrorActionPreference = 'Stop'
+Add-Type -Namespace DevDock -Name Cache -MemberDefinition @'
+[StructLayout(LayoutKind.Sequential, Pack = 1)]
+public struct Privileges { public uint Count; public long Id; public uint Attributes; }
+[DllImport("advapi32.dll")]
+public static extern bool OpenProcessToken(IntPtr process, uint access, out IntPtr token);
+[DllImport("advapi32.dll", CharSet = CharSet.Unicode)]
+public static extern bool LookupPrivilegeValue(string system, string name, out long id);
+[DllImport("advapi32.dll")]
+public static extern bool AdjustTokenPrivileges(
+  IntPtr token, bool disable, ref Privileges state, uint size, IntPtr previous, IntPtr length);
+[DllImport("ntdll.dll")]
+public static extern int NtSetSystemInformation(int kind, ref int command, int size);
+'@
+$token = [IntPtr]::Zero
+[void][DevDock.Cache]::OpenProcessToken((Get-Process -Id $PID).Handle, 0x28, [ref]$token)
+$id = [long]0
+[void][DevDock.Cache]::LookupPrivilegeValue($null, 'SeProfileSingleProcessPrivilege', [ref]$id)
+$state = New-Object 'DevDock.Cache+Privileges' -Property @{ Count = 1; Id = $id; Attributes = 2 }
+$none = [IntPtr]::Zero
+[void][DevDock.Cache]::AdjustTokenPrivileges($token, $false, [ref]$state, 0, $none, $none)
+foreach ($command in 3, 4) {
+  $status = [DevDock.Cache]::NtSetSystemInformation(80, [ref]$command, 4)
+  if ($status -ne 0) { throw "0x{0:X8}" -f $status }
+}
+`
+
 const names = Array.from({ length: PROJECTS }, (_, index) => `service-${padded(index + 1, 3)}`)
 const rows = []
 const workspace = new Workspace()
@@ -66,22 +96,45 @@ async function measure() {
   workspace.register(...names)
 
   console.log('正在测量启动…')
-  const starts = []
-  for (let left = repeat; left >= 0; left -= 1) {
-    app = await launch(workspace.data)
-    await app.see(names[0])
-    starts.push((await app.run(SHOWN)) - app.startedMs)
-    if (left > 0) await app.close()
+  add('第一次启动到项目可以点击', [await start()])
+  const [cold, warm] = [[], []]
+  for (let count = 0; count < repeat; count += 1) {
+    await app.close()
+    dropFileCache()
+    cold.push(await start())
+    await app.close()
+    warm.push(await start())
   }
-  const [first, ...later] = starts
-  add('第一次启动到项目可以点击', [first])
-  add('再次启动到项目可以点击', later, 1_000)
+  add('冷启动到项目可以点击', cold, 1_000)
+  add('热启动到项目可以点击', warm, 1_000)
 
   console.log('正在测量查找和刷新…')
   await everyday(names[0], heads, '')
   await flood(names.at(-1))
   await everyday(names[1], heads, '，同时有任务不停输出')
   report()
+
+  await open(names.at(-1))
+  await app.click('任务与服务')
+  await app.click('停止')
+  await app.see('已停止')
+}
+
+/** 启动程序，返回到项目可以点击为止的毫秒数。 */
+async function start() {
+  app = await launch(workspace.data)
+  await app.see(names[0])
+  return (await app.run(SHOWN)) - app.startedMs
+}
+
+/** 清空系统缓存的文件内容，下一次启动要重新读盘。 */
+function dropFileCache() {
+  if (windows) {
+    powershell(DROP_CACHE)
+  } else {
+    execFileSync('sync')
+    writeFileSync('/proc/sys/vm/drop_caches', '3')
+  }
 }
 
 /** 按名称和短号查找，再改动 `project` 里的文件，等待状态刷新。 */
