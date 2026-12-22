@@ -176,7 +176,7 @@ function Data() {
   return (
     <Panel title="数据">
       <p className="cap">
-        保存在本机的内容：工作区和项目的位置、你确认或忽略过的资料、书签与备注。不保存源码、报告正文和凭据，也不会上传。
+        保存在本机的内容：工作区和项目的位置、你确认或忽略过的资料、任务及其参数、每次运行的结果、书签与备注。不保存源码、报告正文和程序输出，也不会上传。
       </p>
       <div className="bar">
         <Button icon="folder" onClick={() => void machine.openDataFolder().catch(warn)}>

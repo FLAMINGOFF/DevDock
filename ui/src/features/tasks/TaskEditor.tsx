@@ -119,7 +119,7 @@ export function TaskEditor({ view, draft, onClose }: Props) {
         参数
         <textarea rows={4} spellCheck={false} className="mono" {...text('args')} />
         <span className="cap">
-          每行一个，按原样传给程序。不经过命令行，所以没有管道、重定向和变量。
+          每行一个，按原样传给程序。不经过命令行，所以没有管道、重定向和变量。参数会原样保存和显示，不要写密码或令牌。
         </span>
       </label>
       {service && (

@@ -148,8 +148,9 @@ test('预览之后有变化就重新核对，不会直接启动', async () => {
   expect(desk.got('start_run')).toHaveLength(1)
 })
 
-test('第一次使用本机工具时由用户确认位置', async () => {
+test('第一次使用本机工具时由用户确认位置，之后可以改用另一个', async () => {
   const found = 'C:\\Program Files\\Go\\bin\\go.exe'
+  const other = 'D:\\sdk\\go\\bin\\go.exe'
   const desk = withTasks(
     task({
       spec: { v: 1, kind: 'once', program: { origin: 'tool', name: 'go' }, cwd: '.', args: [] },
@@ -168,6 +169,13 @@ test('第一次使用本机工具时由用户确认位置', async () => {
   await waitFor(() => expect(screen.getByRole('button', { name: '运行' })).toBeEnabled())
   // 页面不传路径，由核心自己再找一遍。
   expect(desk.got('use_found_tool')).toEqual([{ space: 'local', name: 'go' }])
+
+  desk.on('pick_tool', () => {
+    desk.on('prepare_run', () => preview({ program: { path: other, modifiedMs: NOW } }))
+    return true
+  })
+  await user.click(screen.getByRole('button', { name: '改用其他程序…' }))
+  expect(await screen.findByText(other)).toBeVisible()
 })
 
 test('进程、端口和就绪分开显示，输出省略了多少行要说明', async () => {

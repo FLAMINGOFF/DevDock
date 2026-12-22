@@ -49,6 +49,7 @@ export function RunDialog({ task, onEdit, onClose }: Props) {
     void plan.refetch()
   }
   const planId = data?.planId
+  const { program } = task.spec
   const verb = task.spec.kind === 'service' ? '启动' : '运行'
   return (
     <Dialog
@@ -89,7 +90,11 @@ export function RunDialog({ task, onEdit, onClose }: Props) {
               onTyping={setTyping}
             />
           )}
-          <Details preview={data} />
+          <Details
+            preview={data}
+            tool={program.origin === 'tool' ? program.name : null}
+            onTool={again}
+          />
           <p className="cap">
             程序以你的用户权限运行，DevDock 不能限制它读写哪些文件。只运行你信任的代码。
           </p>
@@ -132,8 +137,9 @@ function PortField(props: {
   )
 }
 
-/** 第一次运行，或内容和上次不同时展开。 */
-function Details({ preview }: { preview: RunPreview }) {
+/** 第一次运行，或内容和上次不同时展开。`tool` 是本机工具的名称，可以改用另一个程序。 */
+function Details(props: { preview: RunPreview; tool: string | null; onTool: () => void }) {
+  const { preview, tool, onTool } = props
   const { program, args, port, ready, environment, familiar } = preview
   return (
     <details open={!familiar}>
@@ -154,6 +160,7 @@ function Details({ preview }: { preview: RunPreview }) {
                   文件修改于 <Time ms={program.modifiedMs} />
                 </span>
               )}
+              {tool !== null && <OtherTool name={tool} onDone={onTool} />}
             </dd>
           </>
         )}
@@ -261,16 +268,35 @@ function occupied(occupant: Occupant): string {
   }
 }
 
-/** 本机工具的位置由用户确认一次，之后同名的任务都用它。 */
-function UnknownTool(props: { name: string; found: string | null; onAgain: () => void }) {
-  const { name, found, onAgain } = props
+/** 确认本机工具的位置，由用户另选，或使用找到的那个。之后同名的任务都用它。 */
+function useConfirmTool(name: string, onDone: () => void) {
   const { api } = useSpace()
-  const confirm = useMutation({
+  return useMutation({
     mutationFn: async (pick: boolean) => {
       await (pick ? api.pickTool(name) : api.useFoundTool(name))
     },
-    onSuccess: onAgain,
+    onSuccess: onDone,
   })
+}
+
+/** 之前确认的程序不合适，例如装了新版本。 */
+function OtherTool({ name, onDone }: { name: string; onDone: () => void }) {
+  const confirm = useConfirmTool(name, onDone)
+  return (
+    <>
+      <div>
+        <Button busy={confirm.isPending} onClick={() => confirm.mutate(true)}>
+          改用其他程序…
+        </Button>
+      </div>
+      {confirm.error && <Problem failure={confirm.error} />}
+    </>
+  )
+}
+
+function UnknownTool(props: { name: string; found: string | null; onAgain: () => void }) {
+  const { name, found, onAgain } = props
+  const confirm = useConfirmTool(name, onAgain)
   return (
     <>
       <Reason
