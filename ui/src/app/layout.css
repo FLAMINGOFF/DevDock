@@ -559,6 +559,87 @@ main > header {
   gap: 12px;
 }
 
+/* 任务 */
+
+.command {
+  padding: 9px 12px;
+  border-radius: 7px;
+  background: var(--rail);
+  white-space: pre-wrap;
+}
+
+.signals {
+  display: grid;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  font-size: 13px;
+}
+
+.signals > li {
+  padding: 8px 12px;
+}
+
+.signals > li + li {
+  border-top: 1px solid var(--line);
+}
+
+.log {
+  position: relative;
+}
+
+.log > [role="log"] {
+  height: 300px;
+  overflow: auto;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--rail);
+}
+
+.log-line {
+  min-height: 19px;
+  padding-left: 8px;
+  border-left: 2px solid transparent;
+  font:
+    12px / 1.6 Consolas,
+    "SFMono-Regular",
+    "Noto Sans Mono CJK SC",
+    monospace;
+  white-space: pre-wrap;
+}
+
+.log-line[data-stream="stderr"] {
+  border-color: var(--warn);
+}
+
+.log > .act {
+  position: absolute;
+  right: 14px;
+  bottom: 12px;
+}
+
+.log > .act > svg {
+  rotate: 90deg;
+}
+
+.args {
+  margin: 0;
+  padding-left: 20px;
+}
+
+.args > li::marker {
+  color: var(--sub);
+  font-size: 12px;
+}
+
+.inset {
+  padding: 8px 0 0 24px;
+}
+
+fieldset.bar,
+fieldset > .bar {
+  gap: 8px 20px;
+}
+
 /* 窄窗口：项目列表折成选择器，详情放到列表下方。 */
 
 @media (max-width: 860px) {

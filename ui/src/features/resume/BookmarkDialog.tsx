@@ -2,11 +2,12 @@ import { useMutation } from '@tanstack/react-query'
 import { useState } from 'react'
 import { type ProjectPlace, useNavigation } from '../../app/navigation'
 import { useNotice } from '../../app/notice'
-import { useOverview, useSpace } from '../../bridge/space'
+import { useOverview, useSpace, useTasks } from '../../bridge/space'
 import type { ProjectView, WorktreeView } from '../../bridge/types'
 import { Dialog } from '../../components/Dialog'
 import { shortOid } from '../../components/format'
 import { Problem } from '../../components/Problem'
+import { titleOf } from './title'
 
 const LONGEST_NOTE = 500
 
@@ -31,6 +32,13 @@ export function BookmarkDialog({ view, tree, place, onClose }: Props) {
   const viewing = view.materials.find(material => material.id === place.materialId)
   const [withMaterial, setWithMaterial] = useState(place.tab === 'materials')
   const material = withMaterial ? viewing : undefined
+  const directory = tree?.path ?? view.project.path
+  // 书签只记一个目录，绑定在别处的任务不能一起保存。
+  const running = useTasks(view.project.id).data?.tasks.find(
+    task => task.id === place.taskId && task.directory === directory,
+  )
+  const [withTask, setWithTask] = useState(place.tab === 'tasks')
+  const task = withTask ? running : undefined
 
   const save = useMutation({
     mutationFn: () =>
@@ -40,11 +48,11 @@ export function BookmarkDialog({ view, tree, place, onClose }: Props) {
         worktreeId: tree?.id ?? null,
         materialId: material?.id ?? null,
         file: material ? place.file : null,
-        taskId: null,
+        taskId: task?.id ?? null,
         note,
       }),
     onSuccess: saved => {
-      say(`已保存 · ${saved.note || saved.material || view.project.name}`)
+      say(`已保存 · ${titleOf(saved)}`)
       choose({ bookmarkId: saved.id })
       onClose()
     },
@@ -72,7 +80,7 @@ export function BookmarkDialog({ view, tree, place, onClose }: Props) {
       <dl className="pairs">
         <dt>工作目录</dt>
         <dd>
-          <code>{tree?.path ?? view.project.path}</code>
+          <code>{directory}</code>
         </dd>
         {tree?.head && (
           <>
@@ -94,6 +102,16 @@ export function BookmarkDialog({ view, tree, place, onClose }: Props) {
           同时记住资料「{viewing.title ?? viewing.folder}」{place.file && `中的 ${place.file}`}
         </label>
       )}
+      {running && (
+        <label className="check">
+          <input
+            type="checkbox"
+            checked={withTask}
+            onChange={event => setWithTask(event.target.checked)}
+          />
+          同时记住任务「{running.name}」
+        </label>
+      )}
       {existing.length > 0 && (
         <label className="field">
           保存为
@@ -101,7 +119,7 @@ export function BookmarkDialog({ view, tree, place, onClose }: Props) {
             <option value="">新的书签</option>
             {existing.map(bookmark => (
               <option key={bookmark.id} value={bookmark.id}>
-                更新「{bookmark.note || bookmark.material || '没有写下一步'}」
+                更新「{titleOf(bookmark)}」
               </option>
             ))}
           </select>

@@ -1,0 +1,325 @@
+import { act, screen, waitFor, within } from '@testing-library/react'
+import { expect, test } from 'vitest'
+import type { LogBatch, RunFrame, RunView, TaskView } from '../../bridge/types'
+import { Desk, failure } from '../../test/desk'
+import { card, NOW, overview, preview, project, run, task, tree } from '../../test/fixtures'
+
+const PROGRAM = '.\\bin\\harbor.exe demo -listen 127.0.0.1'
+
+function withTasks(...tasks: TaskView[]): Desk {
+  const desk = new Desk()
+  desk.board = { tasks, suggestions: [], scripts: [] }
+  desk.on('watch_run', () => new Promise(() => {}))
+  return desk
+}
+
+/** 打开项目的任务页。 */
+async function open(desk: Desk) {
+  const user = desk.open()
+  const rail = await screen.findByRole('navigation', { name: '项目与书签' })
+  await user.click(within(rail).getByRole('button', { name: 'Harbor' }))
+  await user.click(await screen.findByRole('button', { name: '任务与服务' }))
+  return user
+}
+
+/** 核心登记了新的运行状态。 */
+async function running(desk: Desk, view: RunView | null, change: Partial<TaskView> = {}) {
+  desk.board = { ...desk.board, tasks: [task({ run: view, ...change })] }
+  await desk.tell({ kind: 'tasks', projectId: 'harbor' })
+}
+
+function log(change: Partial<LogBatch> = {}): LogBatch {
+  return { lines: [], open: [], missed: 0, last: 0, more: false, ...change }
+}
+
+/** 逐批交出状态和输出，像核心那样等页面来取。 */
+function feed(desk: Desk) {
+  const waiting: ((frame: RunFrame) => void)[] = []
+  const ready: RunFrame[] = []
+  let version = 0
+  desk.on('watch_run', () => {
+    const next = ready.shift()
+    return next ?? new Promise<RunFrame>(resolve => waiting.push(resolve))
+  })
+  return async (view: RunView, batch: LogBatch) => {
+    version += 1
+    const frame = { run: view, log: batch, version }
+    await act(async () => {
+      const next = waiting.shift()
+      if (next) next(frame)
+      else ready.push(frame)
+    })
+  }
+}
+
+test('核对过命令和目录之后才启动，双击也只启动一次', async () => {
+  const desk = withTasks(task())
+  desk.on('prepare_run', () => preview())
+  let started = (_: RunView) => {}
+  desk.on('start_run', () => new Promise(resolve => (started = resolve)))
+  const user = await open(desk)
+  await user.click(await screen.findByRole('button', { name: '启动…' }))
+  const dialog = screen.getByRole('dialog', { name: '启动「启动演示」？' })
+  expect(await within(dialog).findByText(`${PROGRAM}:8080`)).toBeVisible()
+  expect(within(dialog).getByText('D:\\work\\Harbor')).toBeVisible()
+  // 第一次运行时完整内容是展开的。
+  expect(within(dialog).getByText('D:\\work\\Harbor\\bin\\harbor.exe')).toBeVisible()
+  expect(desk.got('start_run')).toEqual([])
+
+  await user.dblClick(within(dialog).getByRole('button', { name: '启动' }))
+  expect(desk.got('start_run')).toEqual([{ space: 'local', planId: 'plan' }])
+  await act(async () => started(run()))
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+})
+
+test('端口被占用时说明是谁，可以只为这一次换端口', async () => {
+  const desk = withTasks(task())
+  desk.on('prepare_run', ({ port }) =>
+    port === 8081
+      ? preview({
+          planId: 'other',
+          command: `${PROGRAM}:8081`,
+          port: { number: 8081, adjustable: true },
+        })
+      : preview({
+          planId: null,
+          blocker: {
+            kind: 'portBusy',
+            port: 8080,
+            occupant: { by: 'program', name: 'node.exe' },
+            suggestion: 8081,
+          },
+        }),
+  )
+  desk.on('start_run', () => run({ port: 8081 }))
+  const user = await open(desk)
+  await user.click(await screen.findByRole('button', { name: '启动…' }))
+  expect(await screen.findByRole('alert')).toHaveTextContent(
+    '端口 8080 已被其他程序 node.exe 占用，DevDock 不会结束它，任务没有启动。',
+  )
+  expect(screen.getByRole('button', { name: '启动' })).toBeDisabled()
+  await user.click(screen.getByRole('button', { name: '改用 8081' }))
+  expect(await screen.findByText(`${PROGRAM}:8081`)).toBeVisible()
+  expect(screen.getByLabelText(/^端口/)).toHaveValue('8081')
+  await user.click(screen.getByRole('button', { name: '启动' }))
+  await waitFor(() => expect(desk.got('start_run')[0]).toMatchObject({ planId: 'other' }))
+})
+
+test('输入端口的过程中不能启动', async () => {
+  const desk = withTasks(task())
+  desk.on('prepare_run', ({ port }) =>
+    preview({ planId: `plan-${port}`, port: { number: port ?? 8080, adjustable: true } }),
+  )
+  desk.on('start_run', () => run())
+  const user = await open(desk)
+  await user.click(await screen.findByRole('button', { name: '启动…' }))
+  const field = await screen.findByLabelText(/^端口/)
+  await user.clear(field)
+  expect(screen.getByText('端口需要在 1 到 65535 之间。')).toBeVisible()
+  await user.type(field, '9000{Enter}')
+  expect(desk.got('start_run')).toEqual([])
+  await waitFor(() => expect(screen.getByRole('button', { name: '启动' })).toBeEnabled())
+  await user.click(screen.getByRole('button', { name: '启动' }))
+  await waitFor(() => expect(desk.got('start_run')[0]).toMatchObject({ planId: 'plan-9000' }))
+  expect(desk.got('prepare_run').map(call => call.port)).toEqual([null, 9000])
+})
+
+test('预览之后有变化就重新核对，不会直接启动', async () => {
+  const desk = withTasks(task())
+  desk.on('prepare_run', () => preview({ familiar: true }))
+  desk.on('start_run', () => {
+    desk.on('prepare_run', () => preview({ planId: 'fresh', args: ['demo', '-fast'] }))
+    throw failure('PLAN_CHANGED', '任务、目录或程序在预览之后有变化，请重新核对。')
+  })
+  const user = await open(desk)
+  await user.click(await screen.findByRole('button', { name: '启动…' }))
+  await screen.findByText('和上次启动时相同')
+  await user.click(screen.getByRole('button', { name: '启动' }))
+  expect(await screen.findByRole('alert')).toHaveTextContent('请重新核对')
+  expect(await screen.findByText('-fast')).toBeVisible()
+  expect(desk.got('start_run')).toHaveLength(1)
+})
+
+test('第一次使用本机工具时由用户确认位置', async () => {
+  const found = 'C:\\Program Files\\Go\\bin\\go.exe'
+  const desk = withTasks(
+    task({
+      spec: { v: 1, kind: 'once', program: { origin: 'tool', name: 'go' }, cwd: '.', args: [] },
+    }),
+  )
+  desk.on('prepare_run', () =>
+    preview({ planId: null, program: null, blocker: { kind: 'unknownTool', name: 'go', found } }),
+  )
+  desk.on('use_found_tool', () => {
+    desk.on('prepare_run', () => preview({ program: { path: found, modifiedMs: NOW } }))
+  })
+  const user = await open(desk)
+  await user.click(await screen.findByRole('button', { name: '运行…' }))
+  expect(await screen.findByRole('alert')).toHaveTextContent(`请确认它的位置：${found}`)
+  await user.click(screen.getByRole('button', { name: '使用这个位置' }))
+  await waitFor(() => expect(screen.getByRole('button', { name: '运行' })).toBeEnabled())
+  // 页面不传路径，由核心自己再找一遍。
+  expect(desk.got('use_found_tool')).toEqual([{ space: 'local', name: 'go' }])
+})
+
+test('进程、端口和就绪分开显示，输出省略了多少行要说明', async () => {
+  const desk = withTasks(task({ run: run() }))
+  const next = feed(desk)
+  await open(desk)
+  const sheet = await screen.findByRole('region', { name: '启动演示' })
+  expect(within(sheet).getByText('运行中 · 等待就绪')).toBeVisible()
+  expect(within(sheet).getByText('还没有监听')).toBeVisible()
+
+  const line = { seq: 1, stream: 'stdout' as const, text: '正在监听', cut: false }
+  await next(run(), log({ lines: [line], last: 1 }))
+  const second = { ...line, seq: 1202, text: '第二批' }
+  await next(run(), log({ lines: [second], missed: 1200, last: 1202 }))
+  expect(screen.getByRole('log')).toHaveTextContent('正在监听输出太快，这里省略了 1,200 行第二批')
+  // 从上次读到的位置继续要。
+  expect(desk.got('watch_run').map(call => call.after)).toEqual([0, 1, 1202])
+
+  const reason = '端口 8080 由其他程序监听，没有向它发送检查请求。'
+  await running(desk, run({ listening: 'foreign', health: { state: 'failed', reason } }))
+  expect(await within(sheet).findByText('由其他程序监听', { selector: '.tag' })).toBeVisible()
+  expect(within(sheet).getByText('运行中 · 未就绪')).toBeVisible()
+  expect(within(sheet).queryByRole('button', { name: '在浏览器打开' })).toBeNull()
+
+  const url = 'http://127.0.0.1:8080/'
+  const health = { state: 'passed' } as const
+  await running(desk, run({ phase: 'ready', listening: 'owned', health, url }))
+  expect(await within(sheet).findByText('已就绪')).toBeVisible()
+  expect(within(sheet).getByRole('button', { name: '在浏览器打开' })).toBeVisible()
+})
+
+test('没有响应停止请求时，由用户决定是否强制结束', async () => {
+  const desk = withTasks(task({ run: run({ phase: 'ready' }) }))
+  desk.on('stop_run', () => {})
+  const user = await open(desk)
+  await user.click(await screen.findByRole('button', { name: '停止' }))
+  expect(desk.got('stop_run')).toEqual([{ space: 'local', runId: 'run', force: false }])
+  await running(desk, run({ phase: 'stopping', stopping: 'asked' }))
+  expect(await screen.findByRole('button', { name: '正在停止…' })).toBeDisabled()
+  expect(screen.queryByRole('button', { name: '强制结束' })).toBeNull()
+
+  await running(desk, run({ phase: 'stopping', stopping: 'unresponsive' }))
+  await user.click(await screen.findByRole('button', { name: '强制结束' }))
+  expect(desk.got('stop_run').at(-1)).toMatchObject({ force: true })
+})
+
+test('结束后保留输出，说明原因和一并结束的程序', async () => {
+  const desk = withTasks(task({ run: run() }))
+  const next = feed(desk)
+  const user = await open(desk)
+  await screen.findByRole('button', { name: '停止' })
+  const end = { endedMs: NOW + 65_000, outcome: 'failed', exitCode: 2, error: null } as const
+  const last = run({ phase: 'ended', listening: null, health: null, end, leftovers: ['node.exe'] })
+  const line = { seq: 1, stream: 'stderr' as const, text: '端口打不开', cut: false }
+  await next(last, log({ lines: [line], last: 1 }))
+  const summary = {
+    id: 'run',
+    taskName: '启动演示',
+    taskRevision: 1,
+    directory: 'D:\\work\\Harbor',
+    startedMs: NOW,
+    end,
+  }
+  await running(desk, last, { history: [summary] })
+  expect(await screen.findByText('退出码 2', { selector: 'p > span' })).toBeVisible()
+  expect(screen.getByText('用时 1 分 5 秒', { selector: 'p > span' })).toBeVisible()
+  expect(screen.getByText(/它启动的 node.exe 还在运行，已经一并结束/)).toBeVisible()
+  expect(screen.getByRole('log')).toHaveTextContent('端口打不开')
+  // 已经结束并读完，不再要下一批。
+  expect(desk.got('watch_run')).toHaveLength(1)
+  await user.click(screen.getByText('最近 1 次运行'))
+  expect(screen.getByText('第 1 版')).toBeVisible()
+})
+
+test('切换项目后，从侧栏或首页回到仍在运行的任务', async () => {
+  const desk = withTasks(task({ run: run() }))
+  desk.overview = overview({ projects: [card(), card({ id: 'other', name: '别处' })] })
+  const user = desk.open()
+  const rail = await screen.findByRole('navigation', { name: '项目与书签' })
+  expect(await screen.findByRole('heading', { name: '正在运行' })).toBeVisible()
+  await user.click(await within(rail).findByRole('button', { name: /^启动演示 · 8080/ }))
+  expect(await screen.findByRole('region', { name: '启动演示' })).toBeVisible()
+  expect(desk.got('open_project')[0]).toMatchObject({ projectId: 'harbor' })
+})
+
+test('建议要核对后才会保存，复制的任务绑定正在查看的工作树', async () => {
+  const hotfix = tree({ id: 'hotfix', path: 'D:\\work\\Harbor-hotfix', main: false })
+  const desk = withTasks(task({ worktreeId: 'hotfix', directory: hotfix.path }))
+  desk.view = project({ worktrees: [tree(), hotfix] })
+  const spec = {
+    v: 1,
+    kind: 'once' as const,
+    program: { origin: 'tool' as const, name: 'go' },
+    cwd: '.',
+    args: ['test', './...'],
+  }
+  desk.board.suggestions = [
+    { name: '运行测试', evidence: 'go.mod', command: 'go test ./...', spec },
+  ]
+  desk.on('save_task', () => 'new')
+  const user = await open(desk)
+  await user.click(await screen.findByRole('button', { name: '核对并添加' }))
+  expect(desk.got('save_task')).toEqual([])
+  const dialog = screen.getByRole('dialog', { name: '新建任务' })
+  expect(within(dialog).getByLabelText('工具名称')).toHaveValue('go')
+  expect(within(dialog).getByLabelText(/^参数/)).toHaveValue('test\n./...')
+  await user.click(within(dialog).getByRole('button', { name: '保存' }))
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  const draft = { seen: null, projectId: 'harbor', worktreeId: 'main-tree', name: '运行测试', spec }
+  expect(desk.got('save_task')).toEqual([{ space: 'local', draft }])
+
+  await user.click(screen.getByRole('button', { name: '复制任务' }))
+  expect(screen.getByLabelText('在哪个工作树运行')).toHaveDisplayValue('D:\\work\\Harbor')
+})
+
+test('修改时带上看到的版本，别处先改过就不覆盖', async () => {
+  const desk = withTasks(task({ revision: 3 }))
+  desk.on('save_task', () => {
+    throw failure('STALE', '任务已经在别处改过，请重新打开。')
+  })
+  const user = await open(desk)
+  await user.click(await screen.findByRole('button', { name: '编辑任务' }))
+  await user.clear(screen.getByLabelText(/^端口/))
+  await user.type(screen.getByLabelText(/^端口/), '八千')
+  await user.click(screen.getByRole('button', { name: '保存' }))
+  expect(await screen.findByRole('alert')).toHaveTextContent('端口需要是 1 到 65535 之间的整数。')
+  expect(desk.got('save_task')).toEqual([])
+
+  await user.clear(screen.getByLabelText(/^端口/))
+  await user.type(screen.getByLabelText(/^端口/), '9000')
+  await user.click(screen.getByRole('button', { name: '保存' }))
+  await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('已经在别处改过'))
+  expect(desk.got('save_task')[0].draft).toMatchObject({
+    seen: { id: 'demo', revision: 3 },
+    spec: { port: 9000 },
+  })
+})
+
+test('关闭窗口时列出仍在运行的任务，由用户决定', async () => {
+  const desk = withTasks(task({ run: run() }))
+  const user = desk.open()
+  await screen.findByRole('navigation', { name: '项目与书签' })
+  const ask = async () => {
+    await act(async () => desk.askExit?.onmessage([run()]))
+    return screen.getByRole('dialog', { name: '还有任务在运行' })
+  }
+  expect(within(await ask()).getByText('启动演示')).toBeVisible()
+  expect(desk.got('exit_shown')).toHaveLength(1)
+  await user.click(screen.getByRole('button', { name: '取消' }))
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  expect(desk.got('quit')).toEqual([])
+
+  await ask()
+  await user.click(screen.getByRole('button', { name: '留在后台运行' }))
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  expect(desk.got('run_in_background')).toHaveLength(1)
+
+  await ask()
+  desk.on('quit', () => new Promise(() => {}))
+  await user.click(screen.getByRole('button', { name: '停止并退出' }))
+  expect(await screen.findByRole('button', { name: '正在停止…' })).toBeDisabled()
+  expect(desk.got('quit')).toHaveLength(1)
+})

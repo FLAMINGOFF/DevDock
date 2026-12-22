@@ -3,6 +3,7 @@ import { createContext, useContext, useMemo, useState } from 'react'
 import { machine, type Space } from '../bridge/commands'
 import type { Failure } from '../bridge/errors'
 import { SpaceProvider } from '../bridge/space'
+import { ExitDialog } from './ExitDialog'
 import { Workspace } from './Workspace'
 
 interface SampleValue {
@@ -67,6 +68,7 @@ export function App() {
       <SpaceProvider key={`${space}-${round}`} space={space}>
         <Workspace />
       </SpaceProvider>
+      <ExitDialog />
     </SampleContext>
   )
 }

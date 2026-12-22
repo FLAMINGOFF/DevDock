@@ -11,11 +11,13 @@ interface Props {
   disabled?: boolean
   onConfirm?: () => void
   onClose: () => void
+  /** 取消和确认之外的另一个选择。 */
+  other?: ReactNode
 }
 
 /** 模态对话框。按 Esc 等同于取消。打开后聚焦带有 `data-focus` 的控件。 */
 export function Dialog(props: Props) {
-  const { title, children, action, danger, busy, disabled, onConfirm, onClose } = props
+  const { title, children, action, danger, busy, disabled, onConfirm, onClose, other } = props
   const ref = useRef<HTMLDialogElement>(null)
   const heading = useId()
   useLayoutEffect(() => {
@@ -46,6 +48,7 @@ export function Dialog(props: Props) {
         {children}
         <div className="bar end">
           <Button onClick={onClose}>{action ? '取消' : '关闭'}</Button>
+          {other}
           {action && (
             <Button
               type="submit"

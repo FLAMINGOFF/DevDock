@@ -7,7 +7,16 @@ import { act, render } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { App } from '../app/App'
 import { createClient } from '../app/client'
-import type { AppError, Change, ErrorCode, Overview, ProjectView, Update } from '../bridge/types'
+import type {
+  AppError,
+  Change,
+  ErrorCode,
+  Overview,
+  ProjectView,
+  RunView,
+  TaskBoard,
+  Update,
+} from '../bridge/types'
 import { changes, detail, overview, project } from './fixtures'
 
 // biome-ignore lint/suspicious/noExplicitAny: 参数的形状由各个命令决定，由测试自己核对
@@ -22,6 +31,9 @@ export function failure(code: ErrorCode, message: string): AppError {
 export class Desk {
   overview: Overview
   view: ProjectView
+  board: TaskBoard = { tasks: [], suggestions: [], scripts: [] }
+  /** 有任务在运行时关闭窗口，页面会从这里收到它们。 */
+  askExit: Channel<RunView[]> | null = null
   readonly calls: { command: string; args: Args }[] = []
   private answers: Record<string, Answer>
   private listeners: Channel<Update>[] = []
@@ -45,6 +57,11 @@ export class Desk {
       history: () => this.view.commits,
       scan_report: () => null,
       search: () => ({ hits: [], incomplete: false }),
+      task_board: () => this.board,
+      active_runs: () => this.board.tasks.flatMap(({ run }) => (run && !run.end ? [run] : [])),
+      watch_exit: ({ onRequest }) => {
+        this.askExit = onRequest
+      },
     }
   }
 

@@ -7,8 +7,7 @@ export function FolderContents({ view, file }: { view: ProjectView; file: string
   const { choose } = useNavigation()
   if (view.presence !== 'present') return null
   return (
-    <section className="sheet">
-      <h2>项目文件</h2>
+    <section className="sheet" aria-label="项目文件">
       <Files
         entries={view.entries}
         truncated={view.entriesTruncated}

@@ -1,10 +1,13 @@
 import { useRef } from 'react'
-import { useNavigation } from '../../app/navigation'
+import { placeOfRun, useNavigation } from '../../app/navigation'
+import { useActiveRuns } from '../../bridge/space'
 import type { Overview, ProjectCard, ProjectId } from '../../bridge/types'
 import { IconButton } from '../../components/Button'
 import { Time } from '../../components/bits'
 import { baseName } from '../../components/format'
 import { Icon } from '../../components/Icon'
+import { titleOf } from '../resume/title'
+import { runState } from '../tasks/labels'
 import { useAddRoot } from './scans'
 
 export function Rail({ overview }: { overview: Overview }) {
@@ -36,6 +39,7 @@ export function Rail({ overview }: { overview: Overview }) {
           {project.pinned && <Icon name="pin" />}
         </button>
       ))}
+      <Running overview={overview} />
       <div className="rail-group">
         <div className="label">续做书签</div>
         {overview.bookmarks.length === 0 && (
@@ -51,7 +55,7 @@ export function Rail({ overview }: { overview: Overview }) {
           >
             <Icon name="bookmark" />
             <span className="grow">
-              <span className="clip">{bookmark.note || bookmark.material || '没有写下一步'}</span>
+              <span className="clip">{titleOf(bookmark)}</span>
               <span className="cap">
                 {overview.projects.find(project => project.id === bookmark.projectId)?.name} ·{' '}
                 <Time ms={bookmark.savedMs} />
@@ -78,6 +82,42 @@ export function Rail({ overview }: { overview: Overview }) {
         ))}
       </div>
     </nav>
+  )
+}
+
+/** 切换到别的项目之后，从这里回到仍在运行的任务。 */
+function Running({ overview }: { overview: Overview }) {
+  const { view, openProject } = useNavigation()
+  const runs = useActiveRuns().data ?? []
+  if (runs.length === 0) return null
+  return (
+    <div className="rail-group">
+      <div className="label">运行中</div>
+      {runs.map(run => (
+        <button
+          key={run.id}
+          type="button"
+          className="rail-item"
+          title={run.directory}
+          aria-current={
+            view.page === 'project' && view.tab === 'tasks' && view.taskId === run.taskId
+          }
+          onClick={() => openProject(run.projectId, placeOfRun(run))}
+        >
+          <Icon name="terminal" />
+          <span className="grow">
+            <span className="clip">
+              {run.name}
+              {run.port !== null && ` · ${run.port}`}
+            </span>
+            <span className="cap">
+              {overview.projects.find(project => project.id === run.projectId)?.name} ·{' '}
+              {runState(run).label}
+            </span>
+          </span>
+        </button>
+      ))}
+    </div>
   )
 }
 

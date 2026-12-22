@@ -167,7 +167,11 @@ test('普通目录列出文件，不出现分支、提交和改动', async () =>
   }))
   const user = await open(desk, '笔记')
   expect(screen.getByText('普通目录')).toBeVisible()
-  expect(screen.queryByRole('navigation', { name: '项目内容' })).toBeNull()
+  const tabs = within(screen.getByRole('navigation', { name: '项目内容' }))
+  expect(tabs.getAllByRole('button').map(tab => tab.textContent)).toEqual([
+    '项目文件',
+    '任务与服务',
+  ])
   expect(screen.queryByRole('button', { name: '图.png' })).toBeNull()
 
   await user.click(screen.getByRole('button', { name: '计划.md' }))

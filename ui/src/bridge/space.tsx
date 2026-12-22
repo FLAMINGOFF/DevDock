@@ -78,6 +78,20 @@ export function useHistory(projectId: ProjectId, worktreeId: WorktreeId | null, 
   })
 }
 
+export function useTasks(projectId: ProjectId) {
+  const { space, api } = useSpace()
+  return useQuery({
+    queryKey: [space, 'project', projectId, 'tasks'],
+    queryFn: () => api.taskBoard(projectId),
+  })
+}
+
+/** 正在进行的全部运行，先启动的在前。 */
+export function useActiveRuns() {
+  const { space, api } = useSpace()
+  return useQuery({ queryKey: [space, 'runs'], queryFn: api.activeRuns })
+}
+
 export function useTools() {
   return useQuery({ queryKey: ['tools'], queryFn: machine.tools })
 }
@@ -105,7 +119,11 @@ export function affectedBy(space: Space, change: Change): QueryKey[] {
         change.worktreeId,
       ])
     case 'tasks':
-      return [[space, 'resume']]
+      return [
+        [space, 'project', change.projectId, 'tasks'],
+        [space, 'runs'],
+        [space, 'resume'],
+      ]
     case 'scan': {
       const listed = [
         [space, 'overview'],

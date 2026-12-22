@@ -8,6 +8,7 @@ import type {
   DirectoryCheck,
   MaterialCheck,
   ResumePlan,
+  TaskCheck,
   VersionCheck,
 } from '../../bridge/types'
 import { Button } from '../../components/Button'
@@ -38,7 +39,7 @@ function Plan({ plan }: { plan: ResumePlan }) {
   const { go, openProject } = useNavigation()
   const { say } = useNotice()
   const open = useOpen()
-  const { bookmark, directory, version, material } = plan
+  const { bookmark, directory, version, material, task } = plan
   const { projectId, worktreeId } = bookmark
   const remove = useMutation({
     mutationFn: () => api.deleteBookmark(bookmark.id),
@@ -49,8 +50,9 @@ function Plan({ plan }: { plan: ResumePlan }) {
   })
   const present = directory.presence === 'present'
   const place: Partial<ProjectPlace> = {
-    tab: bookmark.materialId ? 'materials' : 'changes',
+    tab: bookmark.materialId ? 'materials' : task ? 'tasks' : 'changes',
     worktreeId,
+    taskId: bookmark.taskId,
     materialId: bookmark.materialId,
     file: material?.filePresent ? bookmark.file : null,
     from: null,
@@ -88,6 +90,16 @@ function Plan({ plan }: { plan: ResumePlan }) {
           )}
         </Check>
         {material && <Check title="关联资料" {...materialState(material, bookmark.file)} />}
+        {task && (
+          <Check title="任务" {...taskState(task)}>
+            <Button
+              icon="terminal"
+              onClick={() => openProject(projectId, { ...place, tab: 'tasks' })}
+            >
+              查看任务
+            </Button>
+          </Check>
+        )}
       </ul>
       <div className="bar">
         <Button kind="primary" icon="here" onClick={() => openProject(projectId, place)}>
@@ -250,6 +262,20 @@ function materialState(material: MaterialCheck, file: string | null): State {
       </span>
     ),
   }
+}
+
+function taskState({ name, savedRevision, currentRevision, moved }: TaskCheck): State {
+  if (moved) {
+    return { tone: 'warn', label: '目录已改', detail: `${name} 现在绑定到另一个目录。` }
+  }
+  if (savedRevision !== currentRevision) {
+    return {
+      tone: 'warn',
+      label: '内容已改',
+      detail: `${name} 在保存之后改过，从第 ${savedRevision} 版到第 ${currentRevision} 版。`,
+    }
+  }
+  return { tone: 'yes', label: '没有变化', detail: name }
 }
 
 function Pair({ saved, current }: { saved: string; current: string }) {

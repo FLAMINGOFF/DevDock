@@ -75,7 +75,8 @@ b {
 
 code,
 pre,
-.lines {
+.lines,
+.mono {
   font:
     12px / 1.6 Consolas,
     "SFMono-Regular",
@@ -326,7 +327,7 @@ textarea {
   color: var(--sub);
 }
 
-.field > * {
+.field > :not(.cap) {
   color: var(--text);
 }
 

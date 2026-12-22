@@ -8,10 +8,12 @@ import type {
   ProjectId,
   Revision,
   RootId,
+  RunView,
+  TaskId,
   WorktreeId,
 } from '../bridge/types'
 
-export type Tab = 'materials' | 'compare' | 'changes'
+export type Tab = 'files' | 'materials' | 'compare' | 'changes' | 'tasks'
 
 /** 项目页里的选择。为空的项由页面采用默认值。 */
 export interface ProjectPlace {
@@ -24,6 +26,7 @@ export interface ProjectPlace {
   file: string | null
   from: Revision | null
   to: Revision | null
+  taskId: TaskId | null
   /** 从哪个书签恢复而来。再次保存时默认更新它。 */
   bookmarkId: BookmarkId | null
 }
@@ -86,6 +89,12 @@ function blank(projectId: ProjectId): ProjectPlace {
     file: null,
     from: null,
     to: null,
+    taskId: null,
     bookmarkId: null,
   }
+}
+
+/** 一次运行所在的位置。 */
+export function placeOfRun(run: RunView): Partial<ProjectPlace> {
+  return { tab: 'tasks', taskId: run.taskId, worktreeId: run.worktreeId }
 }

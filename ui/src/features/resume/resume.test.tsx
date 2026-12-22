@@ -60,6 +60,7 @@ test('保存位置时带上正在看的资料和文件，再次保存默认更�
         worktreeId: 'main-tree',
         materialId: 'report',
         file: null,
+        taskId: null,
         note: '核对重启',
       },
     },
@@ -102,7 +103,7 @@ test('打开书签只核对，不启动也不修改任何东西', async () => {
   const user = await resume(desk, plan())
   expect(state('工作目录')).toHaveTextContent('可以打开')
   expect(state('代码版本')).toHaveTextContent('没有变化')
-  const reading = ['overview', 'subscribe', 'preview_resume']
+  const reading = ['overview', 'subscribe', 'preview_resume', 'active_runs', 'watch_exit']
   expect(desk.calls.filter(call => !reading.includes(call.command))).toEqual([])
   await user.click(screen.getByRole('button', { name: '回到这个位置' }))
   expect(await screen.findByRole('heading', { name: 'Harbor', level: 1 })).toBeVisible()

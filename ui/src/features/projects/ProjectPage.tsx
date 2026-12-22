@@ -12,6 +12,7 @@ import { MaterialsTab } from '../materials/MaterialsTab'
 import { BookmarkDialog } from '../resume/BookmarkDialog'
 import { ChangesTab } from '../revisions/ChangesTab'
 import { CompareTab } from '../revisions/CompareTab'
+import { TasksTab } from '../tasks/TasksTab'
 import { FolderContents } from './FolderContents'
 import { GitAccess, useGitAccess } from './GitAccess'
 import { MARKERS } from './labels'
@@ -75,13 +76,19 @@ function Project({ view, place }: { view: ProjectView; place: ProjectPlace }) {
           retry={refresh}
         />
       )}
-      {!git && <FolderContents view={view} file={place.file} />}
-      {git && !allowed && <GitAccess project={project} />}
+      {git && !allowed && (
+        <>
+          <GitAccess project={project} />
+          <h2>任务与服务</h2>
+          <TasksTab view={view} tree={null} place={place} />
+        </>
+      )}
       {allowed && (
         <Repository view={view} tree={tree} place={place} failure={check.error ?? view.issue}>
           {check.error?.code === 'REPO_CHANGED' && <Rebind view={view} />}
         </Repository>
       )}
+      {!git && <Folder view={view} place={place} />}
     </>
   )
 }
@@ -154,11 +161,54 @@ function Rebind({ view }: { view: ProjectView }) {
   )
 }
 
-const TABS: { tab: Tab; name: string; icon: IconName }[] = [
-  { tab: 'materials', name: '关联资料', icon: 'folder' },
-  { tab: 'compare', name: '版本对比', icon: 'compare' },
-  { tab: 'changes', name: '本地改动', icon: 'edit' },
-]
+const TABS: Record<Tab, { name: string; icon: IconName }> = {
+  files: { name: '项目文件', icon: 'folder' },
+  materials: { name: '关联资料', icon: 'folder' },
+  compare: { name: '版本对比', icon: 'compare' },
+  changes: { name: '本地改动', icon: 'edit' },
+  tasks: { name: '任务与服务', icon: 'terminal' },
+}
+
+/** 选中的内容不适用于这个项目时，回到第一个标签。 */
+function shown(tabs: [Tab, ...Tab[]], { tab }: ProjectPlace): Tab {
+  return tabs.includes(tab) ? tab : tabs[0]
+}
+
+function Tabs(props: { tabs: Tab[]; current: Tab; badges?: Partial<Record<Tab, ReactNode>> }) {
+  const { tabs, current, badges = {} } = props
+  const { choose } = useNavigation()
+  return (
+    <nav className="tabs" aria-label="项目内容">
+      {tabs.map(tab => (
+        <button
+          key={tab}
+          type="button"
+          aria-current={tab === current}
+          onClick={() => choose({ tab })}
+        >
+          <Icon name={TABS[tab].icon} />
+          {TABS[tab].name}
+          {badges[tab]}
+        </button>
+      ))}
+    </nav>
+  )
+}
+
+const FOLDER: [Tab, ...Tab[]] = ['files', 'tasks']
+
+function Folder({ view, place }: { view: ProjectView; place: ProjectPlace }) {
+  const tab = shown(FOLDER, place)
+  return (
+    <>
+      <Tabs tabs={FOLDER} current={tab} />
+      {tab === 'files' && <FolderContents view={view} file={place.file} />}
+      {tab === 'tasks' && <TasksTab view={view} tree={null} place={place} />}
+    </>
+  )
+}
+
+const REPOSITORY: [Tab, ...Tab[]] = ['materials', 'compare', 'changes', 'tasks']
 
 function Repository(props: {
   view: ProjectView
@@ -168,7 +218,7 @@ function Repository(props: {
   children: ReactNode
 }) {
   const { view, tree, place, failure, children } = props
-  const { choose } = useNavigation()
+  const tab = shown(REPOSITORY, place)
   const lost = place.worktreeId !== null && tree !== null && tree.id !== place.worktreeId
   return (
     <>
@@ -180,24 +230,18 @@ function Repository(props: {
         </p>
       )}
       <Worktrees view={view} selected={tree} />
-      <nav className="tabs" aria-label="项目内容">
-        {TABS.map(({ tab, name, icon }) => (
-          <button
-            key={tab}
-            type="button"
-            aria-current={place.tab === tab}
-            onClick={() => choose({ tab })}
-          >
-            <Icon name={icon} />
-            {name}
-            {tab === 'materials' && <Badge value={active(view)} />}
-            {tab === 'changes' && tree && <ChangedFiles view={view} tree={tree} />}
-          </button>
-        ))}
-      </nav>
-      {place.tab === 'materials' && <MaterialsTab view={view} tree={tree} place={place} />}
-      {place.tab === 'compare' && <CompareTab view={view} tree={tree} place={place} />}
-      {place.tab === 'changes' && <ChangesTab view={view} tree={tree} />}
+      <Tabs
+        tabs={REPOSITORY}
+        current={tab}
+        badges={{
+          materials: <Badge value={active(view)} />,
+          changes: tree && <ChangedFiles view={view} tree={tree} />,
+        }}
+      />
+      {tab === 'materials' && <MaterialsTab view={view} tree={tree} place={place} />}
+      {tab === 'compare' && <CompareTab view={view} tree={tree} place={place} />}
+      {tab === 'changes' && <ChangesTab view={view} tree={tree} />}
+      {tab === 'tasks' && <TasksTab view={view} tree={tree} place={place} />}
     </>
   )
 }

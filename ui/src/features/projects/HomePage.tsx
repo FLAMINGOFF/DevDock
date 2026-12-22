@@ -1,9 +1,12 @@
-import { useNavigation } from '../../app/navigation'
+import { placeOfRun, useNavigation } from '../../app/navigation'
+import { useActiveRuns } from '../../bridge/space'
 import type { BookmarkView, Overview, ProjectCard } from '../../bridge/types'
 import { Button } from '../../components/Button'
 import { Tag, Time } from '../../components/bits'
 import { shortOid } from '../../components/format'
 import { Icon } from '../../components/Icon'
+import { titleOf } from '../resume/title'
+import { runState } from '../tasks/labels'
 import { MARKERS } from './labels'
 import { useAddRoot } from './scans'
 import { Welcome } from './Welcome'
@@ -15,6 +18,7 @@ export function HomePage({ overview }: { overview: Overview }) {
   const visible = projects.filter(project => !project.hidden)
   return (
     <>
+      <Running projects={projects} />
       {bookmarks.length > 0 && (
         <section>
           <h2>继续上次的工作</h2>
@@ -46,16 +50,49 @@ export function HomePage({ overview }: { overview: Overview }) {
   )
 }
 
+/** 窗口较窄时没有侧栏，从这里回到仍在运行的任务。 */
+function Running({ projects }: { projects: ProjectCard[] }) {
+  const { openProject } = useNavigation()
+  const runs = useActiveRuns().data ?? []
+  if (runs.length === 0) return null
+  return (
+    <section>
+      <h2>正在运行</h2>
+      <ul className="rows">
+        {runs.map(run => {
+          const { label, tone } = runState(run)
+          return (
+            <li key={run.id} className="row">
+              <div className="grow">
+                <b>{run.name}</b>
+                <div className="cap facts">
+                  <span>{projects.find(project => project.id === run.projectId)?.name}</span>
+                  <Tag tone={tone}>{label}</Tag>
+                  {run.port !== null && <span>端口 {run.port}</span>}
+                </div>
+              </div>
+              <Button icon="terminal" onClick={() => openProject(run.projectId, placeOfRun(run))}>
+                查看
+              </Button>
+            </li>
+          )
+        })}
+      </ul>
+    </section>
+  )
+}
+
 function Continue({ bookmark, projects }: { bookmark: BookmarkView; projects: ProjectCard[] }) {
   const { go } = useNavigation()
   const project = projects.find(project => project.id === bookmark.projectId)
   return (
     <li className="row">
       <div className="grow">
-        <b>{bookmark.note || bookmark.material || '没有写下一步'}</b>
+        <b>{titleOf(bookmark)}</b>
         <div className="cap facts">
           <span>{project?.name}</span>
           {bookmark.note && bookmark.material && <span>{bookmark.material}</span>}
+          {(bookmark.note || bookmark.material) && bookmark.task && <span>{bookmark.task}</span>}
           {bookmark.head && <code>{shortOid(bookmark.head)}</code>}
           <span>
             <Time ms={bookmark.savedMs} />
