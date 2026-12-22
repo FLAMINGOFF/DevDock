@@ -23,9 +23,9 @@ DevDock 是面向多项目开发者的本地桌面工作台。打开昨天的项
 
 1. **先看样例。** 选「打开样例」，照着上面的演示走一遍。样例由本机 Git 现场生成，数据文件和目录都与真实工作区分开。
 2. **添加工作区。** 选一个存放项目的目录。DevDock 只列出其中的目录和文件名，逐个项目允许之后，才会运行只读的 Git 查询。
-3. **整理资料。** 名称里带提交编号的目录会作为建议出现。确认或忽略只影响 DevDock 的记录，不移动文件。
+3. **整理资料。** 名称里带提交编号的目录会作为建议出现。其他目录可以手工添加，重新扫描时会保留。确认或忽略只影响 DevDock 的记录，不移动文件。
 4. **保存位置。** 离开之前写一句下一步。下次从首页继续时，会先列出这段时间里的变化，不会自动运行任何任务。
-5. **不再需要时移除。** 在「扫描结果」页移除工作区，只删除 DevDock 的记录，磁盘上的文件不变。
+5. **不再需要时移除。** 在「扫描结果」页移除工作区。移除之前会列出一并删除的记录，磁盘上的文件不变。
 
 工作区位置、资料确认、任务、书签和设置保存在 `%LOCALAPPDATA%\io.github.flamingoff.devdock`，不包含源码、报告正文和程序输出，也不会上传。
 
@@ -87,10 +87,10 @@ npm run tauri build
 
 ```sh
 cargo run --example scan -- --sample
-cargo run --example scan -- D:\work --allow HarborAPI
+cargo run --example scan -- D:\work --allow HarborAPI --allow team/App
 ```
 
-第一条命令在临时目录生成虚构样例，再列出工作树、资料候选和普通目录。第二条扫描真实目录，只有写在 `--allow` 后面的项目才会运行只读 Git 查询。结果默认写入临时数据文件，退出后删除。加上 `--data <目录>` 会保留下来，把 `DEVDOCK_DATA_DIR` 设为同一个目录启动桌面版即可看到。
+第一条命令在临时目录生成虚构样例，再列出工作树、资料候选和普通目录。第二条扫描真实目录，只有写在 `--allow` 后面的项目才会运行只读 Git 查询。`--allow` 接受相对工作区的位置，目录名只出现一次时也可以只写目录名。有一个对不上或分不清，就列出找到的位置并以错误结束，全部不许可。结果默认写入临时数据文件，退出后删除。加上 `--data <目录>` 会保留下来，把 `DEVDOCK_DATA_DIR` 设为同一个目录启动桌面版即可看到。
 
 ## 运行测试
 
@@ -101,6 +101,7 @@ cargo run --example scan -- D:\work --allow HarborAPI
 | 核心：单元与集成测试 | `cargo test` | Rust 与系统 Git，在 `src-tauri` 目录执行 |
 | 界面：格式、静态检查与类型 | `npm run check`、`npm run build` | Node.js |
 | 界面：组件测试 | `npm test` | Node.js |
+| 复审报告附带的 29 个用例 | `node tests/review.mjs rust`、`node tests/review.mjs ui` | 与核心测试、组件测试相同 |
 | 桌面版：端到端测试 | `npm run test:desktop` | 见下文 |
 | 安装包：安装、启动、覆盖安装和卸载 | `node tests/desktop/installer.mjs` | Windows，并已构建安装包 |
 
@@ -139,4 +140,5 @@ Windows 需要与 WebView2 同版本的 [msedgedriver](https://developer.microso
 - [产品与技术设计](docs/design.md) 包含使用流程、架构图、Git 查询、运行状态、前后端接口与验收清单。
 - [SQLite 建表草案](docs/schema.sql) 定义 9 张表及跨项目引用、运行记录、书签快照等约束。之后的结构变化写在 [migrations](src-tauri/migrations)，升级前会自动备份。
 - [数据库契约测试](tests/test_schema.py) 使用虚构样本和内存数据库，[升级测试](tests/test_migrations.py) 在升级后的数据上重复同一组契约。
+- [复审报告](docs/reviews/pr-1-3603026/README.md) 列出首个试用版的 22 个问题，[修复记录](docs/reviews/pr-1-3603026/修复记录.md)写明每一项怎样修复、由哪些测试验证。
 - [开发指南](CLAUDE.md) 列出第一条集成测试、实现顺序和工程边界。
