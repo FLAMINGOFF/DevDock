@@ -234,7 +234,7 @@ class App {
   }
 }
 
-/** 对程序的主窗口可以做的事。 */
+/** 对程序的主窗口可以做的事，只用于 Windows。 */
 const ACTIONS = {
   // 不用 taskkill：它会发给进程的每个顶层窗口，连同界面框架内部的隐藏窗口一起关掉。
   close: `if (-not $user32::PostMessage($window, 0x10, [IntPtr]::Zero, [IntPtr]::Zero)) { throw 'not posted' }`,
@@ -242,7 +242,7 @@ const ACTIONS = {
 }
 
 /** 按标题和进程号找到主窗口，返回操作的输出。 */
-function control(pid, action) {
+export function control(pid, action) {
   const script = `
 $ErrorActionPreference = 'Stop'
 $user32 = Add-Type -PassThru -Namespace DevDock -Name User32 -MemberDefinition @'

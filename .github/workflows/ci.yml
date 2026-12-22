@@ -98,19 +98,38 @@ jobs:
         run: node .github/report.mjs 桌面版构建 node node_modules/@tauri-apps/cli/tauri.js build --debug --no-bundle
       - name: 构建测试用到的程序
         run: cargo build --locked --manifest-path src-tauri/Cargo.toml --example scan --bin harbor-demo
-      # 驱动必须与 WebView2 的版本一致，镜像自带的驱动对应的是 Edge。
       - name: 下载 WebView2 的驱动
         if: runner.os == 'Windows'
-        run: |
-          $clients = 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients'
-          $version = (Get-ItemProperty "$clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}").pv
-          $folder = Join-Path $env:RUNNER_TEMP edgedriver
-          Invoke-WebRequest "https://msedgedriver.microsoft.com/$version/edgedriver_win64.zip" -OutFile "$folder.zip"
-          Expand-Archive "$folder.zip" $folder
-          "EDGEWEBDRIVER=$folder" >> $env:GITHUB_ENV
+        run: .github/webdriver.ps1
       - name: 端到端测试
         if: runner.os == 'Windows'
         run: node .github/report.mjs 端到端测试 node --test --test-concurrency=1 "tests/desktop/*.test.mjs"
       - name: 端到端测试
         if: runner.os == 'Linux'
         run: xvfb-run -a -s "-screen 0 1600x1000x24" dbus-run-session -- node .github/report.mjs 端到端测试 node --test --test-concurrency=1 "tests/desktop/*.test.mjs"
+
+  installer:
+    name: 安装包
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+      - name: 安装 Rust
+        run: |
+          rustup toolchain install ${{ env.RUST_VERSION }} --profile minimal
+          rustup default ${{ env.RUST_VERSION }}
+      - run: npm ci
+      - name: 构建安装包
+        run: node .github/report.mjs 构建安装包 node node_modules/@tauri-apps/cli/tauri.js build --ci
+      - name: 安装、启动和卸载
+        run: node .github/report.mjs 安装包测试 node tests/desktop/installer.mjs
+      # 不再套一层压缩包，下载下来就是安装程序。
+      - uses: actions/upload-artifact@v7
+        with:
+          path: src-tauri/target/release/bundle/nsis/*-setup.exe
+          archive: false
+          if-no-files-found: error
