@@ -26,7 +26,8 @@ export function RunDialog({ task, onEdit, onClose }: Props) {
   const { say } = useNotice()
   // 只为这一次换的端口，不改动任务。
   const [port, setPort] = useState<number | null>(null)
-  const [typing, setTyping] = useState(false)
+  // 输入框里的文字，没有改过时显示预览里的端口。
+  const [typed, setTyped] = useState<string | null>(null)
   const plan = useQuery({
     queryKey: [space, 'plan', task.id, task.revision, port],
     queryFn: () => api.prepareRun(task.id, port),
@@ -49,6 +50,7 @@ export function RunDialog({ task, onEdit, onClose }: Props) {
     void plan.refetch()
   }
   const planId = data?.planId
+  const typing = typed !== null && typed !== String(data?.port?.number)
   const { program } = task.spec
   const verb = task.spec.kind === 'service' ? '启动' : '运行'
   return (
@@ -67,7 +69,10 @@ export function RunDialog({ task, onEdit, onClose }: Props) {
           {data.blocker ? (
             <Blocked
               blocker={data.blocker}
-              onPort={setPort}
+              onPort={port => {
+                setTyped(null)
+                setPort(port)
+              }}
               onEdit={onEdit}
               onAgain={again}
               checking={plan.isFetching}
@@ -84,10 +89,10 @@ export function RunDialog({ task, onEdit, onClose }: Props) {
           </dl>
           {data.port?.adjustable && (
             <PortField
-              key={data.port.number}
-              value={data.port.number}
+              text={typed ?? String(data.port.number)}
+              changed={typing}
+              onType={setTyped}
               onChange={setPort}
-              onTyping={setTyping}
             />
           )}
           <Details
@@ -106,21 +111,20 @@ export function RunDialog({ task, onEdit, onClose }: Props) {
 
 /** 输入停下来之后才重新核对。在那之前不能启动，免得用的还是旧端口。 */
 function PortField(props: {
-  value: number
+  text: string
+  /** 和预览里的端口不同。 */
+  changed: boolean
+  onType: (text: string) => void
   onChange: (port: number) => void
-  onTyping: (typing: boolean) => void
 }) {
-  const { value, onChange, onTyping } = props
-  const [text, setText] = useState(String(value))
+  const { text, changed, onType, onChange } = props
   const wanted = Number(text)
   const valid = Number.isInteger(wanted) && wanted >= 1 && wanted <= 65535
-  const changed = text !== String(value)
   useEffect(() => {
-    onTyping(changed)
     if (!changed || !valid) return
     const timer = setTimeout(() => onChange(wanted), 400)
     return () => clearTimeout(timer)
-  }, [changed, valid, wanted, onChange, onTyping])
+  }, [changed, valid, wanted, onChange])
   return (
     <label className="field">
       端口
@@ -128,7 +132,7 @@ function PortField(props: {
         inputMode="numeric"
         value={text}
         aria-invalid={!valid}
-        onChange={event => setText(event.target.value.trim())}
+        onChange={event => onType(event.target.value.trim())}
       />
       <span className="cap">
         {valid ? '在这里换端口只对这一次有效。' : '端口需要在 1 到 65535 之间。'}

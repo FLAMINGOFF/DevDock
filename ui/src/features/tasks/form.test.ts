@@ -51,6 +51,11 @@ test('一次性任务不带端口和检查', () => {
   })
 })
 
+test('清空端口之后不再检查就绪', () => {
+  const { port: _, ready: __, ...rest } = service
+  expect(toSpec(form({ port: ' ', args: 'demo' }))).toEqual({ ...rest, args: ['demo'] })
+})
+
 test('填写不对时说明是哪一项', () => {
   expect(() => toSpec(form({ port: '八千' }))).toThrow('端口需要是 1 到 65535 之间的整数。')
   expect(() => toSpec(form({ seconds: '0' }))).toThrow('等待时间')

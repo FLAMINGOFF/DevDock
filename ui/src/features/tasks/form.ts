@@ -66,8 +66,9 @@ export function toSpec(form: Form): TaskSpec {
     cwd: slashes(form.cwd.trim()) || '.',
     args: lines(form.args),
   }
-  if (form.kind === 'once') return spec
-  if (form.port.trim() !== '') spec.port = whole(form.port, '端口', 65535)
+  // 没有端口也就没有可以检查的地址，表单里同样不再显示这一项。
+  if (form.kind === 'once' || form.port.trim() === '') return spec
+  spec.port = whole(form.port, '端口', 65535)
   if (form.checks) {
     spec.ready = {
       type: 'http',

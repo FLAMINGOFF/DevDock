@@ -106,6 +106,8 @@ test('端口被占用时说明是谁，可以只为这一次换端口', async ()
     '端口 8080 已被其他程序 node.exe 占用，DevDock 不会结束它，任务没有启动。',
   )
   expect(screen.getByRole('button', { name: '启动' })).toBeDisabled()
+  // 正在输入的内容让位给选中的建议。
+  await user.type(screen.getByLabelText(/^端口/), '号')
   await user.click(screen.getByRole('button', { name: '改用 8081' }))
   expect(await screen.findByText(`${PROGRAM}:8081`)).toBeVisible()
   expect(screen.getByLabelText(/^端口/)).toHaveValue('8081')
@@ -127,6 +129,8 @@ test('输入端口的过程中不能启动', async () => {
   await user.type(field, '9000{Enter}')
   expect(desk.got('start_run')).toEqual([])
   await waitFor(() => expect(screen.getByRole('button', { name: '启动' })).toBeEnabled())
+  // 核对完之后光标还在原处，可以接着改。
+  expect(field).toHaveFocus()
   await user.click(screen.getByRole('button', { name: '启动' }))
   await waitFor(() => expect(desk.got('start_run')[0]).toMatchObject({ planId: 'plan-9000' }))
   expect(desk.got('prepare_run').map(call => call.port)).toEqual([null, 9000])

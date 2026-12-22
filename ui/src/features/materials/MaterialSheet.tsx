@@ -55,7 +55,8 @@ export function MaterialSheet({ view, tree, material, chosen, file, next }: Prop
       ),
     onSuccess: (_, decision) => {
       say(`${DONE[decision.kind]} · ${material.title ?? material.folder}`)
-      choose({ materialId: decision.kind === 'ignore' ? (next?.id ?? null) : material.id })
+      if (decision.kind === 'ignore') choose({ materialId: next?.id ?? null, file: null })
+      else choose({ materialId: material.id })
       setPicking(false)
     },
   })
