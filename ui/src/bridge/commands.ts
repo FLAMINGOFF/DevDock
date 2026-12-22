@@ -17,6 +17,7 @@ import type {
   OpenTarget,
   Overview,
   Place,
+  PlanId,
   ProjectEdit,
   ProjectId,
   ProjectView,
@@ -27,9 +28,16 @@ import type {
   RevisionMatches,
   RootId,
   RootUsage,
+  RunFrame,
+  RunId,
+  RunPreview,
+  RunView,
   ScanEvent,
   ScanReport,
   SearchResults,
+  TaskBoard,
+  TaskDraft,
+  TaskId,
   TextPreview,
   Tools,
   Update,
@@ -130,6 +138,20 @@ export function commandsFor(space: Space) {
     deleteBookmark: (bookmarkId: BookmarkId) => on<void>('delete_bookmark', { bookmarkId }),
     previewResume: (bookmarkId: BookmarkId) => on<ResumePlan>('preview_resume', { bookmarkId }),
 
+    taskBoard: (projectId: ProjectId) => on<TaskBoard>('task_board', { projectId }),
+    saveTask: (draft: TaskDraft) => on<TaskId>('save_task', { draft }),
+    deleteTask: (taskId: TaskId) => on<void>('delete_task', { taskId }),
+    prepareRun: (taskId: TaskId, port: number | null) =>
+      on<RunPreview>('prepare_run', { taskId, port }),
+    startRun: (planId: PlanId) => on<RunView>('start_run', { planId }),
+    stopRun: (runId: RunId, force: boolean) => on<void>('stop_run', { runId, force }),
+    watchRun: (runId: RunId, after: number, seen: number) =>
+      on<RunFrame>('watch_run', { runId, after, seen }),
+    activeRuns: () => on<RunView[]>('active_runs'),
+    openRun: (runId: RunId) => on<void>('open_run', { runId }),
+    pickTool: (name: string) => on<boolean>('pick_tool', { name }),
+    useFoundTool: (name: string) => on<void>('use_found_tool', { name }),
+
     openTarget: (target: OpenTarget, action: OpenAction) =>
       on<void>('open_target', { target, action }),
   }
@@ -147,4 +169,11 @@ export const machine = {
   openSample: () => call<void>('open_sample'),
   resetSample: () => call<void>('reset_sample'),
   openDataFolder: () => call<void>('open_data_folder'),
+
+  /** 要退出但还有任务在运行时，收到这些任务。 */
+  watchExit: (receive: (runs: RunView[]) => void) =>
+    call<void>('watch_exit', { onRequest: channel(receive) }),
+  exitShown: () => call<void>('exit_shown'),
+  quit: () => call<void>('quit'),
+  runInBackground: () => call<void>('run_in_background'),
 }

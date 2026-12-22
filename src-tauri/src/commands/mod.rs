@@ -7,7 +7,9 @@ mod catalog;
 mod materials;
 mod resume;
 mod revisions;
+mod tasks;
 mod tools;
+mod window;
 
 use tauri::Wry;
 use tauri::ipc::Invoke;
@@ -47,6 +49,17 @@ pub fn handler() -> impl Fn(Invoke<Wry>) -> bool + Send + Sync + 'static {
         resume::save_bookmark,
         resume::delete_bookmark,
         resume::preview_resume,
+        tasks::task_board,
+        tasks::save_task,
+        tasks::delete_task,
+        tasks::prepare_run,
+        tasks::start_run,
+        tasks::stop_run,
+        tasks::watch_run,
+        tasks::active_runs,
+        tasks::open_run,
+        tasks::pick_tool,
+        tasks::use_found_tool,
         tools::open_target,
         tools::tools,
         tools::pick_git,
@@ -56,5 +69,9 @@ pub fn handler() -> impl Fn(Invoke<Wry>) -> bool + Send + Sync + 'static {
         tools::open_sample,
         tools::reset_sample,
         tools::open_data_folder,
+        window::watch_exit,
+        window::exit_shown,
+        window::quit,
+        window::run_in_background,
     ]
 }

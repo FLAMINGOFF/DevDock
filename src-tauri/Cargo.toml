@@ -53,6 +53,8 @@ uuid = { version = "1", features = ["v7"] }
 rustix = { version = "1", features = ["process"] }
 
 [target.'cfg(windows)'.dependencies]
+# 托盘图标只在 Windows 使用。其他系统需要额外的系统库，所以不打开。
+tauri = { version = "2", features = ["tray-icon"], optional = true }
 windows = { version = "0.62", features = [
     "Win32_NetworkManagement_IpHelper",
     "Win32_Networking_WinSock",

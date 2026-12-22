@@ -10,8 +10,9 @@ use std::time::Duration;
 use devdock_core::adapters::clock::SystemClock;
 use devdock_core::adapters::git::{GitCli, GitReader};
 use devdock_core::adapters::sqlite::{FILE_NAME, ProjectStore};
-use devdock_core::app::git_program;
+use devdock_core::app::{RunView, git_program};
 use devdock_core::{App, AppError, AppResult, ErrorCode, sample};
+use futures_util::future::join_all;
 use serde::Deserialize;
 use tokio::sync::Mutex;
 use tokio::task::{JoinHandle, spawn_blocking};
@@ -39,8 +40,9 @@ struct Opened {
 }
 
 impl Opened {
-    /// 停止后台任务并等待数据文件关闭。
+    /// 停止全部任务和后台工作，并等待数据文件关闭。
     async fn close(self) {
+        self.app.stop_all_runs().await;
         for task in [Some(self.follower), self.feed].into_iter().flatten() {
             task.abort();
             let _ = task.await;
@@ -109,6 +111,14 @@ impl Desk {
         if !fresh && (open.contains_key(&Space::Sample) || dir.join(READY).is_file()) {
             return Ok(());
         }
+        if let Some(opened) = open.get(&Space::Sample)
+            && !opened.app.running().is_empty()
+        {
+            return Err(AppError::new(
+                ErrorCode::RunActive,
+                "样例里还有任务在运行，请先停止。",
+            ));
+        }
         if let Some(opened) = open.remove(&Space::Sample) {
             opened.close().await;
         }
@@ -158,10 +168,17 @@ impl Desk {
         }
     }
 
+    /// 两份数据里正在进行的全部运行。
+    pub async fn running(&self) -> Vec<RunView> {
+        let open = self.open.lock().await;
+        open.values()
+            .flat_map(|opened| opened.app.running())
+            .collect()
+    }
+
     pub async fn close(&self) {
-        for (_, opened) in self.open.lock().await.drain() {
-            opened.close().await;
-        }
+        let mut open = self.open.lock().await;
+        join_all(open.drain().map(|(_, opened)| opened.close())).await;
     }
 }
 
@@ -187,7 +204,9 @@ async fn open_app(dir: PathBuf, git: Option<Arc<dyn GitReader>>) -> AppResult<Ap
         Some(git) => git,
         None => reader(git_program(&store).await?),
     };
-    Ok(App::new(store, git, Arc::new(SystemClock)))
+    let app = App::new(store, git, Arc::new(SystemClock));
+    app.close_interrupted_runs().await?;
+    Ok(app)
 }
 
 fn reader(custom: Option<PathBuf>) -> Arc<dyn GitReader> {

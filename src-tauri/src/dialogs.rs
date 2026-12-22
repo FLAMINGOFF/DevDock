@@ -4,7 +4,9 @@ use std::path::PathBuf;
 
 use devdock_core::{AppError, AppResult};
 use tauri::WebviewWindow;
-use tauri_plugin_dialog::{DialogExt, FileDialogBuilder, FilePath};
+use tauri_plugin_dialog::{
+    DialogExt, FileDialogBuilder, FilePath, MessageDialogButtons, MessageDialogKind,
+};
 use tokio::sync::oneshot;
 
 /// 请用户选一个目录。取消时返回空。
@@ -27,6 +29,25 @@ pub async fn pick_program(window: &WebviewWindow, title: &str) -> AppResult<Opti
         let _ = reply.send(file);
     });
     answer(picked).await
+}
+
+/// 请用户确认一件事。只在页面不能显示自己的对话框时使用。
+pub async fn confirm(window: &WebviewWindow, message: &str, action: &str) -> bool {
+    let (reply, answer) = oneshot::channel();
+    window
+        .dialog()
+        .message(message)
+        .title("DevDock")
+        .parent(window)
+        .kind(MessageDialogKind::Warning)
+        .buttons(MessageDialogButtons::OkCancelCustom(
+            action.to_owned(),
+            "取消".to_owned(),
+        ))
+        .show(move |confirmed| {
+            let _ = reply.send(confirmed);
+        });
+    answer.await.unwrap_or(false)
 }
 
 fn dialog(window: &WebviewWindow, title: &str) -> FileDialogBuilder<tauri::Wry> {

@@ -8,11 +8,15 @@
 mod commands;
 mod desk;
 mod dialogs;
+mod exit;
+#[cfg(windows)]
+mod tray;
 
 use tauri::webview::NewWindowResponse;
-use tauri::{AppHandle, Manager, RunEvent, Url, WebviewUrl, WebviewWindowBuilder};
+use tauri::{AppHandle, Manager, RunEvent, Url, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 
 use desk::Desk;
+use exit::Exit;
 
 const WINDOW: &str = "main";
 /// 指定参数会替换掉默认值，所以把默认值也写上。
@@ -24,6 +28,14 @@ fn main() {
         .plugin(tauri_plugin_single_instance::init(|app, _, _| wake(app)))
         .plugin(tauri_plugin_dialog::init())
         .invoke_handler(commands::handler())
+        .on_window_event(|window, event| {
+            // 关闭窗口就是退出，但要先确认没有任务在运行。
+            if let WindowEvent::CloseRequested { api, .. } = event {
+                api.prevent_close();
+                tauri::async_runtime::spawn(exit::request(window.app_handle().clone()));
+            }
+        })
+        .manage(Exit::default())
         .setup(|app| {
             let data = match std::env::var_os("DEVDOCK_DATA_DIR") {
                 Some(dir) => std::path::absolute(dir)?,
@@ -64,10 +76,28 @@ fn debug_port() -> Option<u16> {
 
 fn wake(app: &AppHandle) {
     if let Some(window) = app.get_webview_window(WINDOW) {
-        let _ = window.unminimize();
         let _ = window.show();
+        let _ = window.unminimize();
         let _ = window.set_focus();
     }
+    #[cfg(windows)]
+    tray::remove(app);
+}
+
+/// 收起窗口，任务继续运行。
+fn hide(app: &AppHandle) -> tauri::Result<()> {
+    let Some(window) = app.get_webview_window(WINDOW) else {
+        return Ok(());
+    };
+    #[cfg(windows)]
+    {
+        // 先有图标再隐藏窗口，否则就没有办法把窗口找回来。
+        tray::create(app)?;
+        window.hide()
+    }
+    // 别的系统没有托盘图标，留在任务栏里。
+    #[cfg(not(windows))]
+    window.minimize()
 }
 
 /// 窗口只能停留在应用自带的页面上，资料里的链接不会把它带到别处。
