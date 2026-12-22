@@ -1,6 +1,6 @@
 name: 界面截图
 
-# 临时：在 Windows 上核对系统窗口的行为，把结果写进日志，看完就删。
+# 临时：在 Windows 上重复运行端到端测试，看完就删。
 on:
   pull_request:
     paths:
@@ -19,32 +19,14 @@ env:
   NODE_VERSION: 22
 
 jobs:
-  look:
-    name: 界面截图 · ${{ matrix.mode }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { mode: reveal-1, run: 'look-reveal.ps1 -Offset 0' }
-          - { mode: reveal-2, run: 'look-reveal.ps1 -Offset 1' }
-          - { mode: reveal-3, run: 'look-reveal.ps1 -Offset 2' }
-          - { mode: folder-1, run: 'look-folder.ps1' }
-          - { mode: folder-2, run: 'look-folder.ps1' }
-    runs-on: windows-latest
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@v7
-      - run: New-Item -ItemType Directory C:\dev
-      - run: powershell -NoProfile -ExecutionPolicy Bypass -File tests/desktop/${{ matrix.run }}
-
   repeat:
     name: 界面截图 · ${{ matrix.mode }}
     strategy:
       fail-fast: false
       matrix:
-        mode: [repeat-1, repeat-2]
+        mode: [repeat-1, repeat-2, repeat-3, repeat-4]
     runs-on: windows-latest
-    timeout-minutes: 25
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -57,17 +39,12 @@ jobs:
       - run: npm ci
       - run: node node_modules/@tauri-apps/cli/tauri.js build --debug --no-bundle
       - run: cargo build --locked --manifest-path src-tauri/Cargo.toml --example scan --bin harbor-demo
-      - run: |
-          .github/webdriver.ps1
-          New-Item -ItemType Directory C:\dev
+      - run: .github/webdriver.ps1
       - run: |
           $failed = 0
-          foreach ($round in 1..5) {
-            node --test --test-force-exit tests/desktop/workspace.test.mjs
+          foreach ($round in 1..8) {
+            node --test --test-force-exit --test-concurrency=1 "tests/desktop/*.test.mjs"
             if ($LASTEXITCODE -ne 0) { $failed++ }
           }
           "failed $failed"
           exit $failed
-        env:
-          TEMP: C:\dev
-          TMP: C:\dev
