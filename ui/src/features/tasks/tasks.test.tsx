@@ -1,6 +1,6 @@
-import { act, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { expect, test } from 'vitest'
-import type { LogBatch, RunFrame, RunView, TaskView } from '../../bridge/types'
+import type { LogBatch, LogLine, RunFrame, RunView, TaskView } from '../../bridge/types'
 import { Desk, failure } from '../../test/desk'
 import { card, NOW, overview, preview, project, run, task, tree } from '../../test/fixtures'
 
@@ -30,6 +30,14 @@ async function running(desk: Desk, view: RunView | null, change: Partial<TaskVie
 
 function log(change: Partial<LogBatch> = {}): LogBatch {
   return { lines: [], open: [], missed: 0, last: 0, more: false, ...change }
+}
+
+/** 从 `first` 开始的连续几行。 */
+function lines(first: number, count: number): LogLine[] {
+  return Array.from({ length: count }, (_, index) => {
+    const seq = first + index
+    return { seq, stream: 'stdout', text: `第 ${seq} 行`, cut: false }
+  })
 }
 
 /** 逐批交出状态和输出，像核心那样等页面来取。 */
@@ -189,6 +197,44 @@ test('进程、端口和就绪分开显示，输出省略了多少行要说明',
   await running(desk, run({ phase: 'ready', listening: 'owned', health, url }))
   expect(await within(sheet).findByText('已就绪')).toBeVisible()
   expect(within(sheet).getByRole('button', { name: '在浏览器打开' })).toBeVisible()
+})
+
+test('显示完一批输出之后才要下一批', async () => {
+  const desk = withTasks(task({ run: run() }))
+  const shown: (string | null)[] = []
+  desk.on('watch_run', ({ after }) => {
+    shown.push(screen.getByRole('log').textContent)
+    if (after === 2) return new Promise(() => {})
+    const batch = log({ lines: lines(after + 1, 1), last: after + 1 })
+    return { run: run(), log: batch, version: after + 1 }
+  })
+  await open(desk)
+  await screen.findByText('第 2 行')
+  expect(shown).toEqual(['还没有输出', '第 1 行', '第 1 行第 2 行'])
+})
+
+test('向上翻看时输出停住，回到最新再继续跟随', async () => {
+  const desk = withTasks(task({ run: run() }))
+  const next = feed(desk)
+  const user = await open(desk)
+  await next(run(), log({ lines: lines(1, 500), last: 500 }))
+  const box = screen.getByRole('log')
+  expect(within(box).getByText('第 500 行')).toBeInTheDocument()
+  expect(within(box).queryByText('第 1 行')).toBeNull()
+
+  // jsdom 不排版，由测试给出高度。
+  Object.defineProperties(box, { clientHeight: { value: 300 }, scrollHeight: { value: 4000 } })
+  fireEvent.scroll(box, { target: { scrollTop: 3700 } })
+  expect(screen.queryByRole('button', { name: '回到最新' })).toBeNull()
+  fireEvent.scroll(box, { target: { scrollTop: 2000 } })
+  expect(within(box).getByText('第 1 行')).toBeInTheDocument()
+  await next(run(), log({ lines: lines(501, 1), last: 501 }))
+  expect(within(box).queryByText('第 501 行')).toBeNull()
+  expect(box.scrollTop).toBe(2000)
+
+  await user.click(screen.getByRole('button', { name: '回到最新' }))
+  expect(within(box).getByText('第 501 行')).toBeInTheDocument()
+  expect(box.scrollTop).toBe(4000)
 })
 
 test('没有响应停止请求时，由用户决定是否强制结束', async () => {

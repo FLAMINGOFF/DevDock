@@ -1,6 +1,6 @@
 //! 跟随一次运行的输出。状态另由变化通知送达，见任务页的快照。
 
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { type Failure, toFailure } from '../../bridge/errors'
 import { useSpace } from '../../bridge/space'
 import type { LogBatch, LogLine, RunId } from '../../bridge/types'
@@ -57,11 +57,13 @@ function size(row: Row): number {
 /**
  * 持续读取，直到运行结束并且输出读完。
  *
- * 每次显示完一批才要下一批，所以输出再快也不会在页面里越积越多。
+ * 每次显示完一批才要下一批，所以输出再快也不会在页面里越积越多，两批之间也留有空闲给其他操作。
  */
 export function useOutput(runId: RunId | null): Output {
   const { api } = useSpace()
   const [output, setOutput] = useState(EMPTY)
+  const shown = useRef<() => void>(null)
+  useEffect(() => shown.current?.(), [output])
   useEffect(() => {
     setOutput(EMPTY)
     if (runId === null) return
@@ -71,7 +73,11 @@ export function useOutput(runId: RunId | null): Output {
       while (live) {
         const { run, log, version } = await api.watchRun(runId, after, seen)
         if (!live) return
+        const displayed = new Promise<void>(resolve => {
+          shown.current = resolve
+        })
         setOutput(before => append(before, log))
+        await displayed
         after = log.last
         seen = version
         if (run.end && !log.more) return

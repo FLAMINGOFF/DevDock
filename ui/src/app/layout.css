@@ -590,6 +590,7 @@ main > header {
 .log > [role="log"] {
   height: 300px;
   overflow: auto;
+  overflow-anchor: none;
   padding: 10px 12px;
   border-radius: 8px;
   background: var(--rail);

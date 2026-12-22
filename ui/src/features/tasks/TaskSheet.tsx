@@ -60,7 +60,7 @@ export function TaskSheet({ task, onEdit, onCopy }: Props) {
           </div>
         </>
       )}
-      {run && <RunLog output={output} />}
+      {run && <RunLog key={run.id} output={output} live={!run.end} />}
       <History runs={task.history} kind={task.spec.kind} />
       {dialog === 'run' && (
         <RunDialog
