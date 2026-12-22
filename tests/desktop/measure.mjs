@@ -109,9 +109,11 @@ async function measure() {
     ['冷启动', cold],
     ['热启动', warm],
   ]) {
-    const [window, shown] = [runs.map(run => run.window), runs.map(run => run.shown)]
-    add(`${name}到项目可以点击`, shown, 1_000)
-    add(`${name}，其中到窗口开始载入页面`, window)
+    const at = stage => runs.map(run => run[stage])
+    add(`${name}到项目可以点击`, at('shown'), 1_000)
+    // 这两步之间是 WebView2 自己的启动。
+    if (windows) add(`${name}，其中到 WebView2 的进程出现`, at('engine'))
+    add(`${name}，其中到窗口开始载入页面`, at('page'))
   }
 
   console.log('正在测量查找和刷新…')
@@ -126,12 +128,26 @@ async function measure() {
   await app.see('已停止')
 }
 
-/** 启动程序，返回到窗口开始载入页面、到项目可以点击各用了多少毫秒。 */
+/** 启动程序，返回到达各个阶段分别用了多少毫秒。 */
 async function start() {
   app = await launch(workspace.data)
   await app.see(names[0])
-  const [window, shown] = (await app.run(SHOWN)).map(at => at - app.startedMs)
-  return { window, shown }
+  const [page, shown] = await app.run(SHOWN)
+  const since = at => at - app.startedMs
+  return { engine: since(engineStarted()), page: since(page), shown: since(shown) }
+}
+
+/** WebView2 的第一个进程出现的时刻。只能在 Windows 上取得。 */
+function engineStarted() {
+  if (!windows) return Number.NaN
+  const filter = `Name = 'msedgewebview2.exe' AND ParentProcessId = ${app.pid}`
+  return Number(
+    powershell(`
+$ErrorActionPreference = 'Stop'
+$engine = Get-CimInstance Win32_Process -Filter "${filter}" | Sort-Object CreationDate
+([DateTimeOffset]@($engine)[0].CreationDate).ToUnixTimeMilliseconds()
+`),
+  )
 }
 
 /** 清空系统缓存的文件内容，下一次启动要重新读盘。 */
