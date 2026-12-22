@@ -138,14 +138,14 @@ mod tests {
         std::fs::write(dir.join("src/deep/a.rs"), "a").unwrap();
         let (_watch, log) = watch(&dir, Depth::Tree);
 
+        // 准备文件时的写入可能稍后才送达，先等它们过去。
+        let quiet = Duration::from_millis(500);
+        while log.recv_timeout(quiet).is_ok() {}
         std::fs::read(dir.join("src/deep/a.rs")).unwrap();
         std::fs::read_dir(dir.join("src")).unwrap().count();
+        assert_eq!(log.recv_timeout(quiet).ok(), None, "读取不应触发变化");
         std::fs::write(dir.join("src/deep/b.rs"), "b").unwrap();
-        let (_, first) = log.recv_timeout(Duration::from_secs(10)).unwrap();
-        assert!(
-            first.ends_with("b.rs") || first.ends_with("deep"),
-            "{first:?}"
-        );
+        assert!(wait_for(&log, |entry, path| entry && path.ends_with("b.rs")));
         std::fs::write(dir.join("src/deep/a.rs"), "changed").unwrap();
         assert!(wait_for(&log, |_, path| path.ends_with("a.rs")));
     }
