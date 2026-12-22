@@ -24,7 +24,7 @@ try {
   compose()
 } finally {
   await app?.close()
-  workspace.remove()
+  await workspace.remove()
   rmSync(folder, { recursive: true, force: true })
 }
 

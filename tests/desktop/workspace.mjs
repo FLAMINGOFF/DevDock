@@ -35,6 +35,19 @@ export async function outsider(port) {
   return child
 }
 
+/** Windows 不允许改动别的程序正在使用的文件。和在资源管理器里操作一样，稍后再试。 */
+async function patiently(action) {
+  for (let left = 50; ; left -= 1) {
+    try {
+      return action()
+    } catch (error) {
+      const busy = ['EBUSY', 'EPERM', 'EACCES', 'ENOTEMPTY'].includes(error.code)
+      if (left === 0 || !busy) throw error
+    }
+    await sleep(200)
+  }
+}
+
 export class Workspace {
   #base = realpathSync.native(mkdtempSync(join(tmpdir(), 'devdock-')))
   /** 程序的数据目录。 */
@@ -60,21 +73,9 @@ export class Workspace {
     copyFileSync(demo, file)
   }
 
-  /**
-   * 给目录改名。
-   *
-   * Windows 不允许给别的程序正在使用的目录改名，例如恰好有一次 Git 查询在里面运行。和在资源
-   * 管理器里操作一样，稍后再试。
-   */
+  /** 给目录改名。恰好有一次 Git 查询在里面运行时要等它结束。 */
   async rename(from, to) {
-    for (let left = 50; ; left -= 1) {
-      try {
-        return renameSync(join(this.path, from), join(this.path, to))
-      } catch (error) {
-        if (left === 0 || !['EBUSY', 'EPERM', 'EACCES'].includes(error.code)) throw error
-      }
-      await sleep(200)
-    }
+    await patiently(() => renameSync(join(this.path, from), join(this.path, to)))
   }
 
   git(folder, ...args) {
@@ -107,8 +108,13 @@ export class Workspace {
     execFileSync(scanner, ['--data', this.data, this.path, ...access])
   }
 
-  remove() {
-    // Windows 上刚退出的程序可能还没有放开文件。
-    rmSync(this.#base, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 })
+  /**
+   * 删除整个临时目录。
+   *
+   * 程序退出之后，WebView2 的进程还会写完几个文件才结束。删到一半的目录里可能又多出内容，所以
+   * 每次都从头删一遍。
+   */
+  async remove() {
+    await patiently(() => rmSync(this.#base, { recursive: true, force: true }))
   }
 }

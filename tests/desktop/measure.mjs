@@ -87,7 +87,7 @@ try {
   await measure()
 } finally {
   await app?.close()
-  workspace.remove()
+  await workspace.remove()
 }
 
 async function measure() {

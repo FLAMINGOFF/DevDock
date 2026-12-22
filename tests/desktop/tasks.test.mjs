@@ -11,7 +11,7 @@ test('任务：端口被占用时换一个，停止后没有残留，退出前�
   t.after(async () => {
     other?.kill()
     await app?.close()
-    workspace.remove()
+    await workspace.remove()
   })
   workspace.write('Harbor/go.mod', 'module harbor\n')
   workspace.install('Harbor/bin/harbor.exe')

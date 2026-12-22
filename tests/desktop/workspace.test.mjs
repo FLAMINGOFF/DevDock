@@ -8,7 +8,7 @@ test('真实工作区：两个工作树、空仓库、磁盘变化、重启恢�
   let app
   t.after(async () => {
     await app?.close()
-    workspace.remove()
+    await workspace.remove()
   })
   workspace.init('Harbor')
   workspace.write('Harbor/src/app.txt', '一\n二\n')

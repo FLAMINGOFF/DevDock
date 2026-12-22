@@ -1,15 +1,15 @@
 import { ok } from 'node:assert/strict'
 import { test } from 'node:test'
-import { launch } from './app.mjs'
+import { freePort, launch } from './app.mjs'
 import { Workspace } from './workspace.mjs'
 
-test('从样例开始：确认、忽略、保存位置、运行任务，重启后接着做', async t => {
+test('从样例开始：确认、忽略、保存位置、运行任务，重启后接着做，最后重新生成', async t => {
   const workspace = new Workspace()
   let app
   // 先关闭程序。Windows 不允许删除正在使用的文件。
   t.after(async () => {
     await app?.close()
-    workspace.remove()
+    await workspace.remove()
   })
   app = await launch(workspace.data)
 
@@ -56,4 +56,26 @@ test('从样例开始：确认、忽略、保存位置、运行任务，重启�
   await app.see('撤销确认')
   await app.see('虚构样例')
   await app.see('已忽略 1')
+
+  // 运行中的任务占用着样例里的程序，先停止才能重新生成。
+  await app.click('任务与服务')
+  await app.click('演示服务')
+  await app.click('启动…')
+  await app.fill('端口', String(await freePort()))
+  await app.click('启动')
+  await app.see('已就绪')
+  await app.click('设置')
+  await app.click('重新生成样例')
+  await app.see('样例里还有任务在运行，请先停止。')
+  await app.click('HarborAPI')
+  await app.click('停止')
+  await app.see('已停止')
+  await app.click('设置')
+  await app.click('重新生成样例')
+  // 生成好之后回到首页，之前的处理都不在了。
+  await app.gone('重新生成样例')
+  await app.click('HarborAPI')
+  await app.see('已忽略 0')
+  await app.click('任务与服务')
+  await app.see('还没有运行过')
 })

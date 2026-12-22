@@ -133,6 +133,8 @@ class App {
     for (;;) {
       const id = await this.#find(`控件「${name}」`, paths)
       try {
+        // 控件可能在页面里要往下翻的位置，WebKitWebDriver 自己不会滚动过去。
+        await this.run('arguments[0].scrollIntoView({ block: "nearest" })', { [ELEMENT]: id })
         await before({ [ELEMENT]: id })
         return await this.#call('POST', `/element/${id}/click`, {})
       } catch (error) {
