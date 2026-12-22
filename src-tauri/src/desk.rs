@@ -35,7 +35,7 @@ pub struct Desk {
 struct Opened {
     app: Arc<App>,
     /// 跟随文件变化的后台任务，以及当前页面的变化订阅。
-    follower: JoinHandle<()>,
+    follower: Option<JoinHandle<()>>,
     feed: Option<JoinHandle<()>>,
 }
 
@@ -43,7 +43,7 @@ impl Opened {
     /// 停止全部任务和后台工作，并等待数据文件关闭。
     async fn close(self) {
         self.app.stop_all_runs().await;
-        for task in [Some(self.follower), self.feed].into_iter().flatten() {
+        for task in [self.follower, self.feed].into_iter().flatten() {
             task.abort();
             let _ = task.await;
         }
@@ -157,15 +157,22 @@ impl Desk {
         Ok(())
     }
 
-    /// 页面重新载入后会再次订阅，此时换掉上一个订阅。
-    pub async fn replace_feed(&self, space: Space, feed: JoinHandle<()>) {
-        match self.open.lock().await.get_mut(&space) {
-            Some(opened) => {
-                if let Some(previous) = opened.feed.replace(feed) {
-                    previous.abort();
-                }
-            }
-            None => feed.abort(),
+    /// 页面显示出上次的记录之后才来订阅，重新载入后会再次订阅，此时换掉上一个。
+    ///
+    /// 从第一次订阅起跟随文件变化。更早开始的话，扫描会和窗口的启动争用磁盘。
+    pub async fn follow(&self, space: Space, feed: JoinHandle<()>) {
+        let mut open = self.open.lock().await;
+        let Some(Opened {
+            app,
+            follower,
+            feed: current,
+        }) = open.get_mut(&space)
+        else {
+            return feed.abort();
+        };
+        follower.get_or_insert_with(|| tokio::spawn(Arc::clone(app).follow_changes()));
+        if let Some(previous) = current.replace(feed) {
+            previous.abort();
         }
     }
 
@@ -187,7 +194,7 @@ fn insert(open: &mut HashMap<Space, Opened>, space: Space, app: App) -> Arc<App>
     let app = Arc::new(app);
     let opened = Opened {
         app: Arc::clone(&app),
-        follower: tokio::spawn(Arc::clone(&app).follow_changes()),
+        follower: None,
         feed: None,
     };
     open.insert(space, opened);

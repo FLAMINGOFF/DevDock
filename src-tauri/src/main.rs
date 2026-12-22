@@ -15,7 +15,7 @@ mod tray;
 use tauri::webview::NewWindowResponse;
 use tauri::{AppHandle, Manager, RunEvent, Url, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 
-use desk::Desk;
+use desk::{Desk, Space};
 use exit::Exit;
 
 const WINDOW: &str = "main";
@@ -54,6 +54,12 @@ fn main() {
                 ));
             }
             app.manage(Desk::new(data));
+            // 打开窗口要几百毫秒，同时打开数据文件，页面一来就能取到。打不开时页面会再试一次并
+            // 说明原因。
+            let handle = app.handle().clone();
+            tauri::async_runtime::spawn(async move {
+                let _ = handle.state::<Desk>().app(Space::Local).await;
+            });
             window.build()?;
             Ok(())
         })

@@ -32,7 +32,7 @@ pub async fn subscribe(
             }
         }
     });
-    desk.replace_feed(space, feed).await;
+    desk.follow(space, feed).await;
     Ok(())
 }
 
