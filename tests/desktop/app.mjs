@@ -409,6 +409,20 @@ ${action}
 `)
 }
 
+/** 资源管理器是否选中了 `path`。选中时顺便关掉那个窗口。只用于 Windows。 */
+export function selectedInExplorer(path) {
+  const result = powershell(`
+$window = (New-Object -ComObject Shell.Application).Windows() | Where-Object {
+  try { @($_.Document.SelectedItems())[0].Path -eq '${path}' } catch { $false }
+}
+if (-not $window) { exit }
+# 程序会选两次。等第二次过去再关，否则又会打开一个窗口。
+Start-Sleep -Seconds 1
+$window.Quit()
+'selected'`)
+  return result === 'selected'
+}
+
 /** 执行一段 PowerShell，返回它的输出。 */
 export function powershell(script) {
   const encoded = Buffer.from(script, 'utf16le').toString('base64')

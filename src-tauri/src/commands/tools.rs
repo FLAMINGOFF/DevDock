@@ -12,6 +12,10 @@ use crate::dialogs;
 
 type Shared<'a> = State<'a, Desk>;
 
+/// 留给资源管理器列出一个目录的时间。实测在打开后 0.4 秒以内列完。
+#[cfg(windows)]
+const LISTING: std::time::Duration = std::time::Duration::from_millis(500);
+
 #[derive(Debug, Clone, Copy, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum OpenAction {
@@ -102,10 +106,17 @@ pub async fn open_data_folder(desk: Shared<'_>) -> AppResult<()> {
 async fn reveal(path: PathBuf) -> AppResult<()> {
     tokio::task::spawn_blocking(move || {
         if path.is_dir() {
-            tauri_plugin_opener::open_path(&path, None::<&str>)
-        } else {
-            tauri_plugin_opener::reveal_item_in_dir(&path)
+            return tauri_plugin_opener::open_path(&path, None::<&str>);
         }
+        tauri_plugin_opener::reveal_item_in_dir(&path)?;
+        // 资源管理器没有列出过的目录，第一次只会打开，不会选中文件。等它列完再选一次，用的还是
+        // 刚才的窗口。
+        #[cfg(windows)]
+        {
+            std::thread::sleep(LISTING);
+            let _ = tauri_plugin_opener::reveal_item_in_dir(&path);
+        }
+        Ok(())
     })
     .await
     .map_err(|error| error.to_string())

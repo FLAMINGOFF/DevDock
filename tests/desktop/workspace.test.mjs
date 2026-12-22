@@ -1,6 +1,6 @@
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { launch, windows } from './app.mjs'
+import { launch, selectedInExplorer, until, windows } from './app.mjs'
 import { Workspace } from './workspace.mjs'
 
 test('真实工作区：两个工作树、空仓库、磁盘变化、重启恢复和目录改名', async t => {
@@ -58,6 +58,11 @@ test('真实工作区：两个工作树、空仓库、磁盘变化、重启恢�
   await app.click('笔记')
   await app.click('想法.md')
   await app.see('# 想法')
+  if (windows) {
+    await app.click('在文件管理器中显示 想法.md')
+    const file = join(workspace.path, '笔记', '想法.md')
+    await until('资源管理器选中 想法.md', () => selectedInExplorer(file))
+  }
 
   await app.click('Harbor')
   await app.click('保存位置')
