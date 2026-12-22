@@ -13,7 +13,7 @@ use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use std::os::windows::process::CommandExt;
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, LazyLock, Mutex};
 
 use windows::Win32::Foundation::{ERROR_INSUFFICIENT_BUFFER, ERROR_MORE_DATA, HANDLE, NO_ERROR};
 use windows::Win32::NetworkManagement::IpHelper::{
@@ -53,9 +53,8 @@ impl ProcessSupervisor for System {
     fn launch(&self, launch: &Launch<'_>) -> Result<Launched, LaunchError> {
         let job = Job::new().map_err(LaunchError::Manage)?;
         // 自己有控制台时让子进程共用它，否则给子进程一个看不见的控制台。
-        let shares_console = has_console();
         let mut flags = CREATE_SUSPENDED | CREATE_NEW_PROCESS_GROUP;
-        if !shares_console {
+        if !has_console() {
             flags |= CREATE_NO_WINDOW;
         }
         let mut root = Command::new(launch.program)
@@ -77,7 +76,6 @@ impl ProcessSupervisor for System {
         Ok(Launched {
             tree: Arc::new(Tree {
                 job,
-                shares_console,
                 id: root.id(),
                 root: Mutex::new(root),
             }),
@@ -137,7 +135,6 @@ struct Tree {
     /// 根进程的编号。它的句柄保存在 `root` 里，丢弃之前编号不会被重用。
     id: u32,
     root: Mutex<Child>,
-    shares_console: bool,
 }
 
 impl ProcessTree for Tree {
@@ -152,7 +149,7 @@ impl ProcessTree for Tree {
         // SAFETY: 这些调用不涉及内存。Ctrl+Break 只发给以根进程编号命名的进程组，DevDock
         // 不在其中。
         unsafe {
-            if self.shares_console {
+            if has_console() {
                 return GenerateConsoleCtrlEvent(CTRL_BREAK_EVENT, self.id).is_ok();
             }
             // 图形程序没有控制台，进程已经结束时也连接不上。
@@ -275,9 +272,15 @@ fn resume(child: &Child) -> io::Result<()> {
     }
 }
 
+/// DevDock 自己有没有控制台。
+///
+/// 停止任务时会短暂连上任务的控制台，那时再问就会答错，所以只在启动第一个任务时判断一次。
 fn has_console() -> bool {
-    // SAFETY: 切片由绑定转换成指针和长度。返回 0 表示没有连接控制台。
-    unsafe { GetConsoleProcessList(&mut [0]) != 0 }
+    static OWN: LazyLock<bool> = LazyLock::new(|| {
+        // SAFETY: 切片由绑定转换成指针和长度。返回 0 表示没有连接控制台。
+        unsafe { GetConsoleProcessList(&mut [0]) != 0 }
+    });
+    *OWN
 }
 
 /// 读取处于监听状态的 TCP 表，返回系统写入的原始内容。
