@@ -53,7 +53,7 @@ impl Exit {
 pub async fn request(app: AppHandle) {
     let runs = app.state::<Desk>().running().await;
     if runs.is_empty() {
-        return app.exit(0);
+        return finish(&app);
     }
     wake(&app);
     let names: Vec<_> = runs.iter().map(|run| run.name.clone()).collect();
@@ -75,5 +75,15 @@ pub async fn request(app: AppHandle) {
 /// 停止全部任务，然后退出。
 pub async fn quit(app: &AppHandle) {
     app.state::<Desk>().close().await;
-    app.exit(0);
+    finish(app);
+}
+
+/// 关掉唯一的窗口，应用随之退出。
+///
+/// 直接结束应用的话，WebView2 的进程还会停留一阵，这期间数据目录一直被占用。
+fn finish(app: &AppHandle) {
+    let window = app.get_webview_window(WINDOW);
+    if !window.is_some_and(|window| window.destroy().is_ok()) {
+        app.exit(0);
+    }
 }
