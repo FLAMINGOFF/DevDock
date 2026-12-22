@@ -28,7 +28,7 @@ pub use materials::{FoundMaterial, LinkSeen, ReviewDecision};
 pub use relocate::Relocation;
 pub use tasks::{NewRun, TaskEdit};
 
-use crate::domain::scan::Generation;
+use crate::domain::scan::{Generation, Reading};
 use crate::error::{AppError, ErrorCode};
 
 /// 数据目录中数据文件的名称。
@@ -62,6 +62,8 @@ pub enum StoreError {
     Conflict(&'static str),
     #[error("还有任务在运行。请先停止它。")]
     Running,
+    #[error("读取期间收回了 Git 查询许可，这次的结果没有写入。")]
+    NotAllowed,
     /// 已有更新的一轮扫描，本次结果作废。
     #[error("已开始新的扫描，本次结果不再写入。")]
     Superseded,
@@ -77,6 +79,7 @@ impl From<StoreError> for AppError {
             StoreError::RepositoryChanged => ErrorCode::RepoChanged,
             StoreError::Conflict(_) => ErrorCode::InvalidInput,
             StoreError::Running => ErrorCode::RunActive,
+            StoreError::NotAllowed => ErrorCode::GitNotAllowed,
             StoreError::Superseded => ErrorCode::Cancelled,
             _ => ErrorCode::StoreFailed,
         };
@@ -163,17 +166,22 @@ impl ProjectStore {
     }
 }
 
-/// 扫描结果的唯一写入口。代数检查和写入在同一个事务里完成，迟到的旧结果不会覆盖新结果。
+/// 磁盘与仓库读取结果的唯一写入口。
+///
+/// 先后顺序的检查和写入在同一个事务里完成，迟到的旧结果既不会覆盖、也不会清理新结果。
+/// `generation` 让同一工作区的旧一轮扫描整体作废，`reading` 决定同一对象的两次读取以谁为准。
 pub struct ScanWriter<'a> {
     store: &'a ProjectStore,
     generation: Generation,
+    reading: Reading,
 }
 
 impl ProjectStore {
-    pub fn scan_writer(&self, generation: Generation) -> ScanWriter<'_> {
+    pub fn scan_writer(&self, generation: &Generation, reading: &Reading) -> ScanWriter<'_> {
         ScanWriter {
             store: self,
-            generation,
+            generation: generation.clone(),
+            reading: reading.clone(),
         }
     }
 }
@@ -181,15 +189,15 @@ impl ProjectStore {
 impl ScanWriter<'_> {
     async fn write<T: Send + 'static>(
         &self,
-        work: impl FnOnce(&Transaction<'_>) -> StoreResult<T> + Send + 'static,
+        work: impl FnOnce(&Transaction<'_>, &Reading) -> StoreResult<T> + Send + 'static,
     ) -> StoreResult<T> {
-        let generation = self.generation.clone();
+        let (generation, reading) = (self.generation.clone(), self.reading.clone());
         self.store
             .write(move |tx| {
                 if !generation.is_current() {
                     return Err(StoreError::Superseded);
                 }
-                work(tx)
+                work(tx, &reading)
             })
             .await
     }

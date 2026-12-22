@@ -5,10 +5,10 @@ use std::path::Path;
 use super::access::{require_git, verify_in_roots};
 use super::open::within;
 use super::updates::Change;
-use super::{App, blocking};
+use super::{App, Strays, blocking};
 use crate::adapters::fs::{self, discover};
 use crate::adapters::git::ListedWorktree;
-use crate::adapters::sqlite::{FoundRepository, FoundWorktree};
+use crate::adapters::sqlite::{FoundRepository, FoundWorktree, RepositoryOutcome};
 use crate::domain::catalog::{Project, Root, containing};
 use crate::domain::ids::ProjectId;
 use crate::domain::location::PathKey;
@@ -28,24 +28,27 @@ enum Placement {
 impl App {
     /// 重新核对一个项目的仓库、工作树和资料候选。返回仓库最终归属的项目。
     pub async fn refresh_project(&self, project: &ProjectId) -> AppResult<ProjectId> {
-        self.refresh_project_with(project, &Generation::first(), false)
-            .await
+        self.refresh_project_with(project, false).await
     }
 
+    /// `rebind` 表示用户刚刚重新许可，允许项目改为指向目录里现在的仓库。
     pub(super) async fn refresh_project_with(
         &self,
         project: &ProjectId,
-        generation: &Generation,
         rebind: bool,
     ) -> AppResult<ProjectId> {
+        // 不属于任何一轮扫描，和扫描之间的先后只看读取的序号。
+        let generation = Generation::first();
         let catalog = self.store.catalog().await?;
         if let Some(known) = catalog.project(project) {
             let places = catalog.places_of(project).cloned().collect();
             self.follow_case(&known.key, places).await?;
         }
         let project = self.store.project(project).await?;
-        let owner = self.verify_repository(&project, generation, rebind).await?;
-        let matched = self.match_siblings_of(&owner, generation).await;
+        let owner = self
+            .verify_repository(&project, &generation, rebind)
+            .await?;
+        let matched = self.match_siblings_of(&owner, &generation).await;
         let _ = self.index_project(&owner).await;
         self.updates.publish(Change::Catalog);
         self.updates.publish(Change::Project {
@@ -54,6 +57,10 @@ impl App {
         matched.map(|()| owner)
     }
 
+    /// 核实仓库身份并登记工作树。返回仓库最终归属的项目。
+    ///
+    /// 同一个仓库可能同时在被扫描、刷新或重新许可。以最晚开始读取的为准，其余的结果不写入，直接
+    /// 返回现在的归属。
     pub(super) async fn verify_repository(
         &self,
         project: &Project,
@@ -61,6 +68,8 @@ impl App {
         rebind: bool,
     ) -> AppResult<ProjectId> {
         require_git(project)?;
+        // 在读取工作区列表之前领取。否则可能拿着旧的列表，却被当成最新的读取。
+        let reading = self.readings.begin();
         let roots = self.store.roots().await?;
         let dir = verify_in_roots(&roots, &project.key).await?;
 
@@ -129,15 +138,23 @@ impl App {
         }
         let outcome = self
             .store
-            .scan_writer(generation.clone())
+            .scan_writer(generation, &reading)
             .apply_repository(&project.id, found, rebind, checked_ms)
             .await?;
+        let (project_id, held) = match outcome {
+            RepositoryOutcome::Applied { project_id, held } => (project_id, held),
+            RepositoryOutcome::Outdated { project_id } => return Ok(project_id),
+        };
         let mut session = self.session.lock().unwrap();
-        session.outside.insert(outcome.project_id.clone(), outside);
-        session
-            .held
-            .insert(outcome.project_id.clone(), outcome.held);
-        Ok(outcome.project_id)
+        let strays = session.strays.entry(project_id.clone()).or_default();
+        if strays.reading < reading.number() {
+            *strays = Strays {
+                reading: reading.number(),
+                outside,
+                held,
+            };
+        }
+        Ok(project_id)
     }
 }
 

@@ -7,13 +7,14 @@ use rusqlite::{OptionalExtension, Row, Transaction, params};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use super::catalog::{collect, oid, unknown_value};
+use super::catalog::{self, collect, oid, unknown_value};
 use super::{ProjectStore, ScanWriter, StoreError, StoreResult};
-use crate::domain::catalog::MaterialLink;
+use crate::domain::catalog::{GitAccess, MaterialLink};
 use crate::domain::ids::{MaterialId, ProjectId, RootId};
 use crate::domain::location::PathKey;
 use crate::domain::material::LinkState;
 use crate::domain::oid::Oid;
+use crate::domain::scan::Subject;
 
 /// 扫描得到的一条候选证据。
 #[derive(Debug, Clone)]
@@ -157,7 +158,16 @@ impl ScanWriter<'_> {
         found: Vec<FoundMaterial>,
     ) -> StoreResult<()> {
         let project = project.clone();
-        self.write(move |tx| {
+        self.write(move |tx, reading| {
+            let subject = Subject::Materials(project.clone());
+            if reading.is_outdated(std::slice::from_ref(&subject)) {
+                return Ok(());
+            }
+            match catalog::project(tx, &project) {
+                Ok(current) if current.git_access == GitAccess::Allowed => {}
+                Ok(_) | Err(StoreError::NotFound(_)) => return Ok(()),
+                Err(error) => return Err(error),
+            }
             for item in &found {
                 upsert_candidate(tx, &project, item)?;
             }
@@ -166,6 +176,7 @@ impl ScanWriter<'_> {
                     withdraw(tx, &key, Some(&project))?;
                 }
             }
+            reading.record([subject]);
             Ok(())
         })
         .await

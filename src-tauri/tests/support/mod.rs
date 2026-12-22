@@ -238,11 +238,12 @@ pub async fn compare(
 
 /// 记录每次查询的目录，用来证明未许可的项目没有运行过 Git。
 ///
-/// 还可以让一次工作树列表在读完之后停住，模拟迟到的结果。
+/// 还可以让一次工作树列表或短号查询在读完之后停住，模拟迟到的结果。
 pub struct RecordingGit {
     inner: GitCli,
     calls: Mutex<Vec<PathBuf>>,
     pub hold_next_listing: AtomicBool,
+    pub hold_next_lookup: AtomicBool,
     pub held: Notify,
     pub release: Notify,
 }
@@ -253,6 +254,7 @@ impl RecordingGit {
             inner: GitCli::detect(),
             calls: Mutex::default(),
             hold_next_listing: AtomicBool::new(false),
+            hold_next_lookup: AtomicBool::new(false),
             held: Notify::new(),
             release: Notify::new(),
         })
@@ -264,6 +266,13 @@ impl RecordingGit {
 
     fn note(&self, dir: &Path) {
         self.calls.lock().unwrap().push(dir.to_path_buf());
+    }
+
+    async fn pause(&self, wanted: &AtomicBool) {
+        if wanted.swap(false, Ordering::SeqCst) {
+            self.held.notify_one();
+            self.release.notified().await;
+        }
     }
 }
 
@@ -282,10 +291,7 @@ impl GitReader for RecordingGit {
     async fn worktrees(&self, dir: &Path) -> GitResult<Vec<ListedWorktree>> {
         self.note(dir);
         let listed = self.inner.worktrees(dir).await;
-        if self.hold_next_listing.swap(false, Ordering::SeqCst) {
-            self.held.notify_one();
-            self.release.notified().await;
-        }
+        self.pause(&self.hold_next_listing).await;
         listed
     }
     async fn status(&self, dir: &Path) -> GitResult<WorktreeStatus> {
@@ -302,7 +308,9 @@ impl GitReader for RecordingGit {
         prefix: &HexPrefix,
     ) -> GitResult<Vec<(Oid, ObjectKind)>> {
         self.note(dir);
-        self.inner.objects_with_prefix(dir, prefix).await
+        let found = self.inner.objects_with_prefix(dir, prefix).await;
+        self.pause(&self.hold_next_lookup).await;
+        found
     }
     async fn commits(&self, dir: &Path, oids: &[Oid]) -> GitResult<Vec<CommitInfo>> {
         self.note(dir);

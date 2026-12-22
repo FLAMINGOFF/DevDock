@@ -261,12 +261,14 @@ impl App {
             generation: number,
         });
 
+        // 在列出目录之前领取。扫描期间另外刷新过的项目，以后来的读取为准。
+        let reading = self.readings.begin();
         let discovery = self.enumerate(root, ticket, &sink).await?;
         let (main, linked) = self.group_linked(discovery.projects).await?;
         let mut issues = discovery.issues;
         let mut cancelled = discovery.cancelled;
 
-        let writer = self.store.scan_writer(ticket.generation.clone());
+        let writer = self.store.scan_writer(&ticket.generation, &reading);
         let rows = writer
             .apply_projects(
                 &root.id,
@@ -339,7 +341,7 @@ impl App {
                 .cloned()
                 .collect();
             if let Err(error) = self
-                .match_folders(&parent, &siblings, &ticket.generation)
+                .match_folders(&parent, &siblings, &ticket.generation, &reading)
                 .await
             {
                 if !ticket.generation.is_current() {

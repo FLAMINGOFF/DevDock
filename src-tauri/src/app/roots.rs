@@ -98,6 +98,7 @@ impl App {
     pub async fn register_folder(&self, root: &RootId, rel: &str) -> AppResult<Project> {
         let (root, key) = self.locate_place(root, rel).await?;
         let (target, limits) = (key.clone(), self.limits.clone());
+        let reading = self.readings.begin();
         let (markers, membership) = blocking(move || {
             Ok::<_, io::Error>((describe(&target, &limits)?, membership(&target)))
         })
@@ -108,7 +109,10 @@ impl App {
             markers,
             membership,
         };
-        let project = self.store.register_project(&root.id, project).await?;
+        let project = self
+            .store
+            .register_project(&root.id, project, &reading)
+            .await?;
         self.updates.publish(Change::Catalog);
         Ok(project)
     }

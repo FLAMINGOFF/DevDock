@@ -57,6 +57,7 @@ use crate::adapters::git::GitReader;
 use crate::adapters::sqlite::{HeldWorktree, ProjectStore};
 use crate::domain::catalog::{MaterialLink, Project, Root, Worktree};
 use crate::domain::ids::{ProjectId, RootId};
+use crate::domain::scan::Readings;
 use crate::error::{AppError, AppResult};
 
 pub struct App {
@@ -64,6 +65,7 @@ pub struct App {
     git: RwLock<Arc<dyn GitReader>>,
     clock: Arc<dyn Clock>,
     limits: Limits,
+    readings: Readings,
     scans: scan::Registry,
     updates: updates::Updates,
     watching: watch::Watching,
@@ -75,12 +77,20 @@ pub struct App {
 #[derive(Default)]
 struct Session {
     reports: HashMap<RootId, ScanReport>,
-    /// Git 登记了、但位于所有工作区之外的工作树。只提示位置，不访问。
-    outside: HashMap<ProjectId, Vec<String>>,
-    /// 属于这个仓库，但仍登记在其他项目里的工作树。
-    held: HashMap<ProjectId, Vec<HeldWorktree>>,
+    strays: HashMap<ProjectId, Strays>,
     folders: folders::FolderIndex,
     diffs: compare::DiffCache,
+}
+
+/// 属于某个仓库、但没有登记在它名下的工作树。每次核实仓库后整体更新。
+#[derive(Default)]
+struct Strays {
+    /// 得知这些情况的那次读取。较早的读取不能盖掉较晚的。
+    reading: u64,
+    /// Git 登记了、但位于所有工作区之外。只提示位置，不访问。
+    outside: Vec<String>,
+    /// 仍登记在其他项目里。
+    held: Vec<HeldWorktree>,
 }
 
 impl App {
@@ -90,6 +100,7 @@ impl App {
             git: RwLock::new(git),
             clock,
             limits: Limits::default(),
+            readings: Readings::default(),
             scans: scan::Registry::default(),
             updates: updates::Updates::default(),
             watching: watch::Watching::default(),
@@ -135,13 +146,17 @@ impl App {
     /// 位于工作区之外的工作树。只有核实过仓库之后才知道。
     pub fn worktrees_outside(&self, project: &ProjectId) -> Vec<String> {
         let session = self.session.lock().unwrap();
-        session.outside.get(project).cloned().unwrap_or_default()
+        let strays = session.strays.get(project);
+        strays
+            .map(|known| known.outside.clone())
+            .unwrap_or_default()
     }
 
     /// 属于这个仓库，但仍登记在其他项目里的工作树。同样要核实过仓库之后才知道。
     pub fn worktrees_held(&self, project: &ProjectId) -> Vec<HeldWorktree> {
         let session = self.session.lock().unwrap();
-        session.held.get(project).cloned().unwrap_or_default()
+        let strays = session.strays.get(project);
+        strays.map(|known| known.held.clone()).unwrap_or_default()
     }
 }
 

@@ -14,7 +14,6 @@ use crate::adapters::fs::{self, discover};
 use crate::domain::catalog::{GitAccess, Project, Root, containing};
 use crate::domain::ids::{ProjectId, WorktreeId};
 use crate::domain::location::PathKey;
-use crate::domain::scan::Generation;
 use crate::error::{AppError, AppResult, ErrorCode};
 
 /// 证明目录属于已许可 Git 查询的项目，并且刚刚复核过位置。
@@ -55,10 +54,7 @@ impl App {
             });
         }
         // 重新许可等于用户确认了当前仓库，此时才允许改绑公共目录。
-        match self
-            .refresh_project_with(project, &Generation::first(), true)
-            .await
-        {
+        match self.refresh_project_with(project, true).await {
             Ok(project_id) => Ok(AccessOutcome {
                 project_id,
                 issue: None,

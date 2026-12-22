@@ -12,6 +12,7 @@ use crate::domain::ids::{ProjectId, RepositoryId, RootId, WorktreeId};
 use crate::domain::location::PathKey;
 use crate::domain::marker::Marker;
 use crate::domain::oid::Oid;
+use crate::domain::scan::{Reading, Subject};
 
 /// 扫描发现的项目目录。
 #[derive(Debug, Clone)]
@@ -53,10 +54,14 @@ pub struct FoundWorktree {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct RepositoryOutcome {
-    /// 仓库最终归属的项目。若同一仓库已登记在别的项目下，会和传入的编号不同。
-    pub project_id: ProjectId,
-    pub held: Vec<HeldWorktree>,
+pub enum RepositoryOutcome {
+    Applied {
+        /// 仓库最终归属的项目。若同一仓库已登记在别的项目下，会和传入的编号不同。
+        project_id: ProjectId,
+        held: Vec<HeldWorktree>,
+    },
+    /// 已经写入过更晚开始的读取，这份结果没有使用。`project_id` 是现在的归属。
+    Outdated { project_id: ProjectId },
 }
 
 /// 属于这个仓库，但仍登记在另一个项目里的工作树。那个项目有自己的记录，要由用户处理。
@@ -135,11 +140,16 @@ impl ProjectStore {
         self.read(move |tx| project(tx, &id)).await
     }
 
-    /// 用户手工登记的目录。
-    pub async fn register_project(&self, root: &RootId, item: NewProject) -> StoreResult<Project> {
-        let root = root.clone();
+    /// 用户手工登记的目录。`reading` 是读取目录内容之前领取的序号。
+    pub async fn register_project(
+        &self,
+        root: &RootId,
+        item: NewProject,
+        reading: &Reading,
+    ) -> StoreResult<Project> {
+        let (root, reading) = (root.clone(), reading.clone());
         self.write(move |tx| {
-            let found = match upsert_project(tx, &root, &item)? {
+            let found = match upsert_project(tx, &root, &item, &reading)? {
                 Registration::Project(found) => found,
                 Registration::Worktree => {
                     return Err(StoreError::Conflict(
@@ -304,10 +314,10 @@ impl ScanWriter<'_> {
         found: Vec<NewProject>,
     ) -> StoreResult<Vec<Registration>> {
         let root = root.clone();
-        self.write(move |tx| {
+        self.write(move |tx, reading| {
             found
                 .iter()
-                .map(|item| upsert_project(tx, &root, item))
+                .map(|item| upsert_project(tx, &root, item, reading))
                 .collect()
         })
         .await
@@ -315,7 +325,8 @@ impl ScanWriter<'_> {
 
     /// 登记仓库与工作树。公共目录相同的归为一个仓库，独立克隆的公共目录不同，因此分开。
     ///
-    /// `rebind` 表示用户刚刚重新许可，允许该项目改为指向另一个仓库。
+    /// `rebind` 表示用户刚刚重新许可，允许该项目改为指向另一个仓库。同一个仓库或项目已经按更晚的
+    /// 读取更新过时，什么也不写，也不清理。
     pub async fn apply_repository(
         &self,
         project: &ProjectId,
@@ -324,13 +335,15 @@ impl ScanWriter<'_> {
         checked_ms: i64,
     ) -> StoreResult<RepositoryOutcome> {
         let project = project.clone();
-        self.write(move |tx| apply_repository(tx, &project, &found, rebind, checked_ms))
-            .await
+        self.write(move |tx, reading| {
+            apply_repository(tx, &project, &found, rebind, checked_ms, reading)
+        })
+        .await
     }
 
     pub async fn finish_scan(&self, root: &RootId, at_ms: i64) -> StoreResult<()> {
         let root = root.clone();
-        self.write(move |tx| {
+        self.write(move |tx, _| {
             tx.execute(
                 "UPDATE roots SET scanned_ms = ?2 WHERE id = ?1",
                 params![root.as_str(), at_ms],
@@ -441,6 +454,7 @@ fn upsert_project(
     tx: &Transaction<'_>,
     root: &RootId,
     item: &NewProject,
+    reading: &Reading,
 ) -> StoreResult<Registration> {
     let recorded: Option<(String, String, String)> = tx
         .query_row(
@@ -453,7 +467,11 @@ fn upsert_project(
         )
         .optional()?;
     if let Some((worktree, project, common_dir)) = recorded {
-        if !item.membership.excludes(&PathKey::from_stored(common_dir)) {
+        let common_dir = PathKey::from_stored(common_dir);
+        // 枚举目录之后才登记的工作树，以后来核实的为准。
+        let excluded = item.membership.excludes(&common_dir)
+            && !reading.is_outdated(&[Subject::Repository(common_dir)]);
+        if !excluded {
             return Ok(Registration::Worktree);
         }
         if !drop_worktree(tx, &worktree)? {
@@ -487,15 +505,8 @@ fn apply_repository(
     found: &FoundRepository,
     rebind: bool,
     checked_ms: i64,
+    reading: &Reading,
 ) -> StoreResult<RepositoryOutcome> {
-    let current = project(tx, project_id)?;
-    let registered: Option<String> = tx
-        .query_row(
-            "SELECT common_dir_key FROM repositories WHERE project_id = ?1",
-            [project_id.as_str()],
-            |row| row.get(0),
-        )
-        .optional()?;
     let owner: Option<String> = tx
         .query_row(
             "SELECT project_id FROM repositories WHERE common_dir_key = ?1",
@@ -503,7 +514,30 @@ fn apply_repository(
             |row| row.get(0),
         )
         .optional()?;
-    let owner = match (owner.map(ProjectId::from), registered) {
+    let owner = owner.map(ProjectId::from);
+    let repository = Subject::Repository(found.common_dir.clone());
+    if reading.is_outdated(&[repository.clone(), Subject::Project(project_id.clone())]) {
+        // 项目可能已经并入仓库归属的那一个。
+        let current = match (project(tx, project_id), owner) {
+            (Err(StoreError::NotFound(_)), Some(owner)) => owner,
+            (current, _) => current?.id,
+        };
+        return Ok(RepositoryOutcome::Outdated {
+            project_id: current,
+        });
+    }
+    let current = project(tx, project_id)?;
+    if current.git_access != GitAccess::Allowed {
+        return Err(StoreError::NotAllowed);
+    }
+    let registered: Option<String> = tx
+        .query_row(
+            "SELECT common_dir_key FROM repositories WHERE project_id = ?1",
+            [project_id.as_str()],
+            |row| row.get(0),
+        )
+        .optional()?;
+    let owner = match (owner, registered) {
         (Some(owner), None) => owner,
         (Some(owner), Some(_)) if &owner == project_id => owner,
         // 目录换成了另一个项目的工作树，用户确认之后连同记录一起并过去。
@@ -545,12 +579,13 @@ fn apply_repository(
     }
     let mut held = Vec::new();
     for item in &found.worktrees {
-        let id = match upsert_worktree(tx, &owner, item, checked_ms)? {
-            Ok(id) => id,
-            Err(holder) => {
+        let id = match upsert_worktree(tx, &owner, item, checked_ms, reading)? {
+            Placed::Here(id) => id,
+            Placed::Held(holder) => {
                 held.push(holder);
                 continue;
             }
+            Placed::Elsewhere => continue,
         };
         // 授权前各自登记的目录，核实后发现是同一仓库的工作树，把用户数据并过来。
         let other: Option<String> = tx
@@ -566,19 +601,33 @@ fn apply_repository(
         }
     }
     prune_worktrees(tx, &owner, found)?;
-    Ok(RepositoryOutcome {
+    reading.record([
+        repository,
+        Subject::Project(project_id.clone()),
+        Subject::Project(owner.clone()),
+    ]);
+    Ok(RepositoryOutcome::Applied {
         project_id: owner,
         held,
     })
 }
 
-/// 登记在另一个项目下、又不能直接让出时，返回那个项目。
+/// 一棵工作树登记在哪里。
+enum Placed {
+    Here(WorktreeId),
+    /// 登记在另一个项目下，又不能直接让出。
+    Held(HeldWorktree),
+    /// 更晚的读取已经把它归到另一个仓库。
+    Elsewhere,
+}
+
 fn upsert_worktree(
     tx: &Transaction<'_>,
     project: &ProjectId,
     item: &FoundWorktree,
     checked_ms: i64,
-) -> StoreResult<Result<WorktreeId, HeldWorktree>> {
+    reading: &Reading,
+) -> StoreResult<Placed> {
     let head = item.head.as_ref().map(Oid::as_str);
     let existing: Option<String> = tx
         .query_row(
@@ -594,27 +643,34 @@ fn upsert_worktree(
              WHERE id = ?1 AND checked_ms <= ?4",
             params![id, item.branch, head, checked_ms],
         )?;
-        return Ok(Ok(id.into()));
+        return Ok(Placed::Here(id.into()));
     }
-    let stale: Option<(String, bool, HeldWorktree)> = tx
+    let stale: Option<(String, bool, String, HeldWorktree)> = tx
         .query_row(
-            "SELECT w.id, p.path_key = w.path_key, p.id, p.name FROM worktrees w
-             JOIN projects p ON p.id = w.project_id WHERE w.path_key = ?1",
+            "SELECT w.id, p.path_key = w.path_key, r.common_dir_key, p.id, p.name
+             FROM worktrees w JOIN projects p ON p.id = w.project_id
+             JOIN repositories r ON r.project_id = w.project_id WHERE w.path_key = ?1",
             [item.key.as_str()],
             |row| {
                 let holder = HeldWorktree {
                     path: item.display_path.clone(),
-                    project_id: ProjectId::from(row.get::<_, String>(2)?),
-                    project: row.get(3)?,
+                    project_id: ProjectId::from(row.get::<_, String>(3)?),
+                    project: row.get(4)?,
                 };
-                Ok((row.get(0)?, row.get(1)?, holder))
+                Ok((row.get(0)?, row.get(1)?, row.get(2)?, holder))
             },
         )
         .optional()?;
-    if let Some((id, own_folder, holder)) = stale
-        && (own_folder || !drop_worktree(tx, &id)?)
-    {
-        return Ok(Err(holder));
+    if let Some((id, own_folder, common_dir, holder)) = stale {
+        if own_folder {
+            return Ok(Placed::Held(holder));
+        }
+        if reading.is_outdated(&[Subject::Repository(PathKey::from_stored(common_dir))]) {
+            return Ok(Placed::Elsewhere);
+        }
+        if !drop_worktree(tx, &id)? {
+            return Ok(Placed::Held(holder));
+        }
     }
     let id = WorktreeId::new();
     tx.execute(
@@ -631,7 +687,7 @@ fn upsert_worktree(
             checked_ms
         ],
     )?;
-    Ok(Ok(id))
+    Ok(Placed::Here(id))
 }
 
 /// Git 已不再登记、也没有任何用户数据引用的工作树可以清掉，其余保留以便提示用户。

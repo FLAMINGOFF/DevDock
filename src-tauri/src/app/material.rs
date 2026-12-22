@@ -22,7 +22,7 @@ use crate::domain::material::{
     Evidence, NameEvidence, Resolution, RevHint, as_candidate, parse_folder_name,
 };
 use crate::domain::oid::{HexPrefix, Oid};
-use crate::domain::scan::Generation;
+use crate::domain::scan::{Generation, Reading};
 use crate::error::{AppError, AppResult, ErrorCode};
 
 /// 一份资料的匹配依据和文件清单。
@@ -183,6 +183,7 @@ impl App {
         project: &ProjectId,
         generation: &Generation,
     ) -> AppResult<()> {
+        let reading = self.readings.begin();
         let project = self.store.project(project).await?;
         let roots = self.store.roots().await?;
         let Some(parent) = project
@@ -198,7 +199,8 @@ impl App {
                 .map_err(|error| AppError::new(ErrorCode::AccessDenied, error.to_string()))
         })
         .await?;
-        self.match_folders(&parent, &folders, generation).await
+        self.match_folders(&parent, &folders, generation, &reading)
+            .await
     }
 
     /// 匹配同一个上级目录下的项目与普通目录。
@@ -210,6 +212,7 @@ impl App {
         parent: &PathKey,
         folders: &[FoundFolder],
         generation: &Generation,
+        reading: &Reading,
     ) -> AppResult<()> {
         let roots = self.store.roots().await?;
         let all = self.store.projects().await?;
@@ -255,7 +258,7 @@ impl App {
                 });
             }
         }
-        let writer = self.store.scan_writer(generation.clone());
+        let writer = self.store.scan_writer(generation, reading);
         for (project, keys) in checked {
             let items = found.remove(&project).unwrap_or_default();
             writer.apply_materials(&project, keys, items).await?;
