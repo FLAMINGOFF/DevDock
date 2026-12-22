@@ -20,6 +20,9 @@ const REQUEST_LIMIT = 60_000
 /** 页面正在变化时，驱动会以这些理由拒绝点击。这时还没有点下去，可以再试。 */
 const NOT_YET = ['element click intercepted', 'element not interactable', 'stale element reference']
 
+/** 能操作的范围。对话框打开时，它后面的页面不接受操作。 */
+const SCOPE = '(//dialog[@open] | //body[not(.//dialog[@open])])'
+
 const root = join(import.meta.dirname, '..', '..')
 const program =
   process.env.DEVDOCK_PROGRAM ??
@@ -138,8 +141,8 @@ class App {
    */
   async click(name, before = () => {}) {
     const text = literal(name)
-    const controls =
-      '//*[self::button or self::summary or self::label or @role="option"][not(@disabled)]'
+    const kinds = 'self::button or self::summary or self::label or @role="option"'
+    const controls = `${SCOPE}//*[${kinds}][not(@disabled)]`
     const paths = [
       `${controls}[@aria-label=${text} or normalize-space()=${text} or .//b[normalize-space()=${text}]]`,
       `${controls}[starts-with(normalize-space(), ${text})]`,
@@ -159,10 +162,12 @@ class App {
     }
   }
 
-  /** 在标签符合的输入框里写入文字。 */
+  /** 在标签符合的输入框里写入文字，替换原来的内容。 */
   async fill(label, value) {
     const id = await this.#field(label, 'self::input or self::textarea')
-    await this.#call('POST', `/element/${id}/clear`, {})
+    // 和用户一样，选中原来的文字再输入。驱动的清空操作不会通知 React，页面恰好在这时更新的话，
+    // 原来的文字又会回来。
+    await this.run('arguments[0].focus(); arguments[0].select()', { [ELEMENT]: id })
     // WebKitWebDriver 会丢掉换行字符，用回车键代替。
     const text = value.replaceAll('\n', '\uE007')
     await this.#call('POST', `/element/${id}/value`, { text })
@@ -182,7 +187,7 @@ class App {
   #field(label, kind) {
     const text = literal(label)
     return this.#find(`输入框「${label}」`, [
-      `//*[${kind}][@aria-label=${text} or ancestor::label[starts-with(normalize-space(), ${text})]]`,
+      `${SCOPE}//*[${kind}][@aria-label=${text} or ancestor::label[starts-with(normalize-space(), ${text})]]`,
     ])
   }
 

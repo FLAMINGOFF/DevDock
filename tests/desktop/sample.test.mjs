@@ -14,6 +14,9 @@ test('从样例开始：确认、忽略、保存位置、运行任务，重启�
   app = await launch(workspace.data)
 
   await app.see('从上次停下的地方继续')
+  await app.click('设置')
+  await app.see('打开数据目录')
+  ok(await app.run('return document.body.scrollHeight <= innerHeight'), '顶栏和底栏会被滚走')
   await app.click('打开样例')
   await app.click('HarborAPI')
   await app.see('在本地只对应这一个提交')
