@@ -96,6 +96,16 @@ jobs:
         run: node .github/report.mjs 桌面版构建 node node_modules/@tauri-apps/cli/tauri.js build --debug --no-bundle
       - name: 构建预置数据的示例
         run: cargo build --locked --manifest-path src-tauri/Cargo.toml --example scan
+      # 驱动必须与 WebView2 的版本一致，镜像自带的驱动对应的是 Edge。
+      - name: 下载 WebView2 的驱动
+        if: runner.os == 'Windows'
+        run: |
+          $clients = 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients'
+          $version = (Get-ItemProperty "$clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}").pv
+          $folder = Join-Path $env:RUNNER_TEMP edgedriver
+          Invoke-WebRequest "https://msedgedriver.microsoft.com/$version/edgedriver_win64.zip" -OutFile "$folder.zip"
+          Expand-Archive "$folder.zip" $folder
+          "EDGEWEBDRIVER=$folder" >> $env:GITHUB_ENV
       - name: 端到端测试
         if: runner.os == 'Windows'
         run: node .github/report.mjs 端到端测试 node --test --test-concurrency=1 "tests/desktop/*.test.mjs"
