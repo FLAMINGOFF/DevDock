@@ -19,11 +19,36 @@ pub const HARBOR: &str = "HarborAPI";
 const MAP_GARDEN: &str = "MapGarden";
 const FIELD_NOTES: &str = "FieldNotes";
 const NOTICE: &str = "样例说明.txt";
+/// 最先写入、从不删除，用来认出由 DevDock 建立的样例目录。
+const OWNED: &str = ".devdock-sample";
 
 /// 没有任何内容的合法 ZIP 文件。
 const EMPTY_ZIP: [u8; 22] = [
     b'P', b'K', 5, 6, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
 ];
+
+/// 腾空存放样例的目录，以便重新生成。目录里有不是 DevDock 建立的内容时保持原样并报告。
+pub fn clear(dir: &Path) -> AppResult<()> {
+    std::fs::create_dir_all(dir)?;
+    let entries = std::fs::read_dir(dir)?.collect::<Result<Vec<_>, _>>()?;
+    let mark = dir.join(OWNED);
+    if !entries.is_empty() && !mark.is_file() {
+        let dir = dir.display();
+        return Err(AppError::invalid(format!(
+            "{dir} 里有不是样例的内容，没有改动它。请先移走，再生成样例。"
+        )));
+    }
+    std::fs::write(&mark, "")?;
+    for entry in entries {
+        let path = entry.path();
+        if entry.file_type()?.is_dir() {
+            std::fs::remove_dir_all(path)?;
+        } else if path != mark {
+            std::fs::remove_file(path)?;
+        }
+    }
+    Ok(())
+}
 
 /// 在 `workspace` 生成样例。目录必须不存在或为空，避免覆盖任何已有内容。
 pub fn generate(git: &Path, workspace: &Path) -> AppResult<()> {
@@ -232,5 +257,25 @@ impl SampleRepo {
                 String::from_utf8_lossy(&output.stderr).trim()
             ),
         ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_folders_created_by_devdock_are_emptied() {
+        let temp = tempfile::tempdir().unwrap();
+        let sample = temp.path().join("sample");
+        clear(&sample).unwrap();
+        write(&sample.join("workspace"), "生成到一半.txt", "").unwrap();
+        clear(&sample).unwrap();
+        assert!(!sample.join("workspace").exists());
+
+        let own = temp.path().join("own");
+        write(&own, "重要.txt", "用户自己的文件").unwrap();
+        assert_eq!(clear(&own).unwrap_err().code, ErrorCode::InvalidInput);
+        assert_eq!(std::fs::read_dir(&own).unwrap().count(), 1);
     }
 }

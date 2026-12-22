@@ -5,7 +5,8 @@
 //! cargo run --example scan -- D:\work --allow HarborAPI
 //! ```
 //!
-//! 只有写在 `--allow` 后面的项目才会运行只读 Git 查询。结果写入临时数据文件，退出后删除。
+//! 只有写在 `--allow` 后面的项目才会运行只读 Git 查询。结果默认写入临时数据文件，退出后删除。
+//! 用 `--data` 指定数据目录后会保留下来，桌面版以同一个目录启动即可看到。
 
 use std::error::Error;
 use std::path::PathBuf;
@@ -13,7 +14,7 @@ use std::sync::Arc;
 
 use devdock_core::adapters::clock::SystemClock;
 use devdock_core::adapters::git::{GitCli, GitReader};
-use devdock_core::adapters::sqlite::ProjectStore;
+use devdock_core::adapters::sqlite::{FILE_NAME, ProjectStore};
 use devdock_core::domain::catalog::GitAccess;
 use devdock_core::domain::marker::Marker;
 use devdock_core::domain::material::LinkState;
@@ -22,12 +23,14 @@ use devdock_core::{App, sample};
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn Error>> {
     let mut dir = None;
+    let mut data = None;
     let mut allowed = Vec::new();
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--sample" => dir = None,
             "--allow" => allowed.push(args.next().ok_or("--allow 后面需要项目目录名")?),
+            "--data" => data = Some(args.next().ok_or("--data 后面需要数据目录")?),
             path => dir = Some(PathBuf::from(path)),
         }
     }
@@ -35,7 +38,9 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let scratch = tempfile::tempdir()?;
     let git = GitCli::detect();
     let program = git.program().map(PathBuf::from);
-    let store = ProjectStore::open(&scratch.path().join("scan.sqlite3"))?;
+    let data = data.map_or(scratch.path().to_path_buf(), PathBuf::from);
+    std::fs::create_dir_all(&data)?;
+    let store = ProjectStore::open(&data.join(FILE_NAME))?;
     let app = App::new(store, Arc::new(git), Arc::new(SystemClock));
 
     let workspace = match dir {

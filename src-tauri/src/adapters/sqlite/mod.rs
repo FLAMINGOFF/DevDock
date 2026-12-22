@@ -27,6 +27,9 @@ pub use relocate::Relocation;
 use crate::domain::scan::Generation;
 use crate::error::{AppError, ErrorCode};
 
+/// 数据目录中数据文件的名称。
+pub const FILE_NAME: &str = "devdock.sqlite3";
+
 pub type StoreResult<T> = Result<T, StoreError>;
 
 #[derive(Debug, thiserror::Error)]
