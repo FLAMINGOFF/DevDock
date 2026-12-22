@@ -10,7 +10,7 @@
     "check": "biome check --error-on-warnings",
     "format": "biome check --write",
     "test": "vitest run --root ui",
-    "test:desktop": "node --test --test-concurrency=1 \"tests/desktop/*.test.mjs\"",
+    "test:desktop": "node --test --test-force-exit --test-concurrency=1 \"tests/desktop/*.test.mjs\"",
     "tauri": "tauri"
   },
   "dependencies": {

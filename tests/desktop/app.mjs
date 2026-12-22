@@ -5,6 +5,7 @@
 
 import { spawn, spawnSync } from 'node:child_process'
 import { once } from 'node:events'
+import { readdirSync, readFileSync } from 'node:fs'
 import { createServer } from 'node:net'
 import { join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
@@ -62,11 +63,12 @@ export async function launch(data) {
     const { sessionId } = await request(base, 'POST', '/session', {
       capabilities: { alwaysMatch: capabilities },
     })
-    const app = new App(`${base}/session/${sessionId}`, started.at(-1), desktop, startedMs)
+    const app = new App(`${base}/session/${sessionId}`, started.at(-1), desktop, startedMs, data)
     await app.see('DevDock')
     return app
   } catch (error) {
     for (const child of started) child.kill()
+    if (!windows) end(data)
     throw error
   }
 }
@@ -76,18 +78,25 @@ class App {
   #driver
   #desktop
   #exited
+  #data
   #closed = false
   /** 开始启动程序的时刻。 */
   startedMs
 
   /** `desktop` 是由测试启动的程序。为空表示程序由驱动启动。 */
-  constructor(session, driver, desktop, startedMs) {
+  constructor(session, driver, desktop, startedMs, data) {
     this.startedMs = startedMs
+    this.#data = data
     this.#session = session
     this.#driver = driver
     this.#desktop = desktop
     const children = desktop ? [driver, desktop.child] : [driver]
     this.#exited = Promise.all(children.map(child => once(child, 'exit')))
+  }
+
+  /** 程序的进程号。只能在 Windows 上使用，Linux 上程序由驱动启动。 */
+  get pid() {
+    return this.#desktop.child.pid
   }
 
   #call(method, path, body) {
@@ -210,12 +219,12 @@ class App {
 
   /** 与点击窗口的关闭按钮相同。只能在 Windows 上使用，Linux 的驱动没有对应的操作。 */
   requestClose() {
-    control(this.#desktop.child.pid, 'close')
+    control(this.pid, 'close')
   }
 
   /** 窗口没有收进托盘。只能在 Windows 上使用。 */
   visible() {
-    return control(this.#desktop.child.pid, 'visible') === 'True'
+    return control(this.pid, 'visible') === 'True'
   }
 
   /** 正常关闭窗口并等待程序退出。重复调用没有影响。 */
@@ -243,12 +252,41 @@ class App {
       // 界面进程比程序晚一点结束，在那之前同一个数据目录不能再次使用。
       if (this.#desktop) {
         await until('界面进程退出', async () => !(await debuggable(this.#desktop.debug)))
+      } else {
+        await until('界面进程退出', () => end(this.#data))
       }
     } catch (error) {
       this.#desktop?.child.kill()
       throw error
     }
   }
+}
+
+/**
+ * 强行结束用着这个数据目录的进程，返回是否一个都没有了。只用于 Linux。
+ *
+ * 程序由 WebKitWebDriver 启动，也由它强行结束，但它偶尔来不及做就退出了。留下来的程序会让下一次
+ * 启动以为已经有一个在运行，于是直接退出。
+ */
+function end(data) {
+  const left = readdirSync('/proc').filter(pid => {
+    if (!/^\d+$/.test(pid)) return false
+    try {
+      const environment = readFileSync(`/proc/${pid}/environ`, 'utf8').split('\0')
+      return environment.includes(`DEVDOCK_DATA_DIR=${data}`)
+    } catch {
+      // 刚刚退出，或者属于别的用户。
+      return false
+    }
+  })
+  for (const pid of left) {
+    try {
+      process.kill(pid, 'SIGKILL')
+    } catch (error) {
+      if (error.code !== 'ESRCH') throw error
+    }
+  }
+  return left.length === 0
 }
 
 /** 对程序的主窗口可以做的事，只用于 Windows。 */
