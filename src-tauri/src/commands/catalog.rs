@@ -17,7 +17,7 @@ use crate::dialogs;
 
 type Shared<'a> = State<'a, Desk>;
 
-/// 持续接收变化通知。页面应先订阅，再取快照。
+/// 持续接收变化通知。订阅之前的变化不会补发，所以订阅之后要再取一次快照。
 #[tauri::command]
 pub async fn subscribe(
     desk: Shared<'_>,
