@@ -1,6 +1,6 @@
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { launch } from './app.mjs'
+import { launch, windows } from './app.mjs'
 import { Workspace } from './workspace.mjs'
 
 test('真实工作区：两个工作树、空仓库、磁盘变化、重启恢复和目录改名', async t => {
@@ -21,9 +21,17 @@ test('真实工作区：两个工作树、空仓库、磁盘变化、重启恢�
   workspace.init('空仓库')
   workspace.write('空仓库/草稿.txt', '1\n')
   workspace.write('笔记/想法.md', '# 想法\n')
-  workspace.register('Harbor', '空仓库')
+  // 别的系统上测试不能操作目录选择窗口，由示例程序代替用户的选择。
+  if (!windows) workspace.register()
 
   app = await launch(workspace.data)
+  if (windows) {
+    await app.click('添加工作区')
+    await app.chooseFolder('选择要管理的工作区', workspace.path)
+  }
+  await app.click('work')
+  await app.click('允许读取 Harbor 的 Git 状态')
+  await app.click('允许读取 空仓库 的 Git 状态')
 
   await app.click('Harbor')
   await app.see('审查报告')
@@ -68,4 +76,12 @@ test('真实工作区：两个工作树、空仓库、磁盘变化、重启恢�
 
   await workspace.rename('Harbor', 'Harbor2')
   await app.see('找不到这个项目的目录')
+  if (windows) {
+    await app.click('选择新位置…')
+    await app.chooseFolder('选择 Harbor 现在的位置', join(workspace.path, 'Harbor2'))
+    await app.see('目录名和原来不同')
+    await app.click('改用新位置')
+    await app.gone('找不到这个项目的目录')
+    await app.see('新文件.txt')
+  }
 })

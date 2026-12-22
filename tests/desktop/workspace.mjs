@@ -98,11 +98,7 @@ export class Workspace {
     return this.git(folder, 'rev-parse', '--short=7', 'HEAD')
   }
 
-  /**
-   * 把工作区登记到数据目录，并允许读取其中几个项目的 Git。
-   *
-   * 系统的目录选择窗口不能由 WebDriver 操作，所以由示例程序代替用户的选择。
-   */
+  /** 不经过界面，由示例程序登记工作区，并允许读取其中几个项目的 Git。 */
   register(...allowed) {
     const access = allowed.flatMap(name => ['--allow', name])
     execFileSync(scanner, ['--data', this.data, this.path, ...access])

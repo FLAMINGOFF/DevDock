@@ -7,7 +7,7 @@ import { spawn, spawnSync } from 'node:child_process'
 import { once } from 'node:events'
 import { readdirSync, readFileSync } from 'node:fs'
 import { createServer } from 'node:net'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 
 export const windows = process.platform === 'win32'
@@ -233,6 +233,21 @@ class App {
     return control(this.pid, 'visible') === 'True'
   }
 
+  /** 在标题为 `title` 的系统窗口里选定一个目录。只能在 Windows 上使用。 */
+  async chooseFolder(title, path) {
+    // 窗口刚出现时可能还不能用，所以一直填到它关闭为止。
+    let chosen = false
+    await this.#until(`在「${title}」里选定目录`, () => {
+      try {
+        onWindow(this.pid, title, choose(path))
+        chosen = true
+      } catch (error) {
+        if (!error.message.includes('window not found')) throw error
+        return chosen
+      }
+    })
+  }
+
   /** 正常关闭窗口并等待程序退出。重复调用没有影响。 */
   async close() {
     if (this.#closed) return
@@ -309,14 +324,33 @@ $names = $root.FindAll($inside, [Windows.Automation.Condition]::TrueCondition).C
 [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($names -join "\`n"))`,
 }
 
+/**
+ * 在目录选择窗口里填写位置，再点确定。输入框的编号是 1152，确定按钮是 1。
+ *
+ * 第一次确定只是进到这个目录，输入框里换成它的名称，再确定一次才选定它。
+ */
+const choose = path => `
+$name = New-Object Text.StringBuilder 300
+[void]$user32::SendDlgItemMessage($window, 1152, 0x0D, [IntPtr]300, $name)
+if ($name.ToString() -ne '${basename(path)}') {
+  $written = $user32::SendDlgItemMessage($window, 1152, 0x0C, [IntPtr]::Zero, '${path}')
+  if ($written -ne [IntPtr]1) { throw 'not ready' }
+}
+[void]$user32::PostMessage($window, 0x111, [IntPtr]1, [IntPtr]::Zero)`
+
 /** 界面上的文字。正式版没有调试端口，只能这样看。 */
 export function readWindow(pid) {
   return Buffer.from(control(pid, 'text'), 'base64').toString()
 }
 
-/** 按标题和进程号找到主窗口，返回操作的输出。 */
+/** 对主窗口做一件事，返回它的输出。 */
 export function control(pid, action) {
-  const script = `
+  return onWindow(pid, 'DevDock', ACTIONS[action])
+}
+
+/** 按标题和进程号找到窗口，再执行 `action`，返回它的输出。 */
+function onWindow(pid, title, action) {
+  return powershell(`
 $ErrorActionPreference = 'Stop'
 $user32 = Add-Type -PassThru -Namespace DevDock -Name User32 -MemberDefinition @'
 [DllImport("user32.dll", CharSet = CharSet.Unicode)]
@@ -327,17 +361,20 @@ public static extern uint GetWindowThreadProcessId(IntPtr window, out uint proce
 public static extern bool PostMessage(IntPtr window, uint message, IntPtr w, IntPtr l);
 [DllImport("user32.dll")]
 public static extern bool IsWindowVisible(IntPtr window);
+[DllImport("user32.dll", CharSet = CharSet.Unicode)]
+public static extern IntPtr SendDlgItemMessage(IntPtr dialog, int id, uint message, IntPtr w, string l);
+[DllImport("user32.dll", CharSet = CharSet.Unicode)]
+public static extern IntPtr SendDlgItemMessage(IntPtr dialog, int id, uint message, IntPtr w, System.Text.StringBuilder l);
 '@
 $window = [IntPtr]::Zero
 do {
-  $window = $user32::FindWindowEx([IntPtr]::Zero, $window, [NullString]::Value, 'DevDock')
+  $window = $user32::FindWindowEx([IntPtr]::Zero, $window, [NullString]::Value, '${title}')
   if ($window -eq [IntPtr]::Zero) { throw 'window not found' }
   [uint32]$owner = 0
   [void]$user32::GetWindowThreadProcessId($window, [ref]$owner)
 } until ($owner -eq ${pid})
-${ACTIONS[action]}
-`
-  return powershell(script)
+${action}
+`)
 }
 
 /** 执行一段 PowerShell，返回它的输出。 */
