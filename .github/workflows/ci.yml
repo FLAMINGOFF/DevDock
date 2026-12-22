@@ -86,7 +86,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install --yes --no-install-recommends libwebkit2gtk-4.1-dev webkit2gtk-driver xvfb dbus fonts-noto-cjk
+          sudo apt-get install --yes --no-install-recommends libwebkit2gtk-4.1-dev webkitgtk-webdriver xvfb dbus fonts-noto-cjk
       - run: npm ci
       - name: 构建界面
         run: npm run build

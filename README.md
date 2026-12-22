@@ -68,7 +68,7 @@ cargo build --manifest-path src-tauri/Cargo.toml --example scan
 npm run test:desktop
 ```
 
-Windows 需要与 WebView2 同版本的 [msedgedriver](https://developer.microsoft.com/microsoft-edge/tools/webdriver/)，并把它所在的目录写入环境变量 `EDGEWEBDRIVER`。Linux 需要 `webkit2gtk-driver`。系统的目录选择窗口不受 WebDriver 控制，测试改用示例程序登记工作区。
+Windows 需要与 WebView2 同版本的 [msedgedriver](https://developer.microsoft.com/microsoft-edge/tools/webdriver/)，并把它所在的目录写入环境变量 `EDGEWEBDRIVER`。Linux 需要 `webkitgtk-webdriver`，较早的发行版里叫 `webkit2gtk-driver`。系统的目录选择窗口不受 WebDriver 控制，测试改用示例程序登记工作区。
 
 界面使用的类型由 Rust 生成。改动命令的参数或返回值之后，在 `src-tauri` 目录以环境变量 `UPDATE_BINDINGS=1` 执行 `cargo test --lib bindings`，更新 [types.ts](ui/src/bridge/types.ts)。
 
