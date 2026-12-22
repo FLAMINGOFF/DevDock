@@ -239,6 +239,15 @@ impl Catalog {
         self.projects.iter().find(|project| &project.id == id)
     }
 
+    /// 哪个项目登记着这个目录：目录就是项目本身，或是它的一棵工作树。
+    pub fn occupant(&self, key: &PathKey) -> Option<&Project> {
+        let project = self.projects.iter().find(|item| &item.key == key);
+        project.or_else(|| {
+            let tree = self.worktrees.iter().find(|item| &item.key == key)?;
+            self.project(&tree.project_id)
+        })
+    }
+
     /// 记录绑定的目录现在在哪里。没有指定工作树时为项目根目录。
     pub fn directory(
         &self,

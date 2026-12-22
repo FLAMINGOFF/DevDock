@@ -2,8 +2,11 @@
 //!
 //! 顺序为：发现目录、写入项目、核实已许可的仓库、匹配资料、核对缺失项。每一步只写入已经
 //! 核实的内容，中途取消或部分失败时，其余记录保持原样。
+//!
+//! 工作区可以互相嵌套，一个仓库的工作树也可以分布在几个工作区里。项目只登记一次，报告按目录的
+//! 位置列出，不看它最初是从哪个工作区登记的。
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 use std::time::SystemTime;
 
@@ -12,13 +15,14 @@ use serde::Serialize;
 use tokio_util::sync::CancellationToken;
 use ts_rs::TS;
 
+use super::material::Matching;
 use super::repository::display_under;
 use super::updates::Change;
 use super::{App, blocking};
 use crate::adapters::fs::discover::{Discovery, FoundProject, GitMarker, Issue, Skipped, discover};
 use crate::adapters::fs::{self, Presence};
-use crate::adapters::sqlite::{NewProject, Registration};
-use crate::domain::catalog::{GitAccess, Project, Root, containing};
+use crate::adapters::sqlite::{NewProject, Registration, StoreError};
+use crate::domain::catalog::{Catalog, GitAccess, Membership, Project, Root, containing};
 use crate::domain::ids::{ProjectId, RootId};
 use crate::domain::location::PathKey;
 use crate::domain::marker::Marker;
@@ -69,6 +73,8 @@ pub struct ScanReport {
     pub finished_ms: i64,
     pub completeness: Completeness,
     pub projects: Vec<ScannedProject>,
+    /// 属于另一处项目的工作树。那个项目不在这个工作区里，或者这一轮没有扫描到它。
+    pub linked: Vec<LinkedFolder>,
     pub folders: Vec<ScannedFolder>,
     pub skipped: Vec<Skipped>,
     pub missing: Vec<MissingItem>,
@@ -83,21 +89,29 @@ pub struct ScannedProject {
     pub rel: String,
     pub markers: Vec<Marker>,
     pub git_access: GitAccess,
-    /// 根据 `.git` 文件推断属于本仓库的目录。许可后由 Git 核实。
+    /// 这个工作区里属于同一仓库的其他目录。许可之前根据 `.git` 文件推断，许可后由 Git 核实。
     pub linked: Vec<String>,
 }
 
 impl ScannedProject {
-    fn new(project: &Project, rel: String, linked: Vec<String>) -> Self {
+    fn new(project: &Project, rel: String) -> Self {
         Self {
             project_id: project.id.clone(),
             name: project.name.clone(),
             rel,
             markers: project.markers.clone(),
             git_access: project.git_access,
-            linked,
+            linked: Vec::new(),
         }
     }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct LinkedFolder {
+    pub rel: String,
+    /// 它归入的项目。
+    pub project_id: ProjectId,
 }
 
 #[derive(Debug, Clone, Serialize, TS)]
@@ -116,7 +130,7 @@ pub enum MissingKind {
     Material,
 }
 
-#[derive(Debug, Clone, Serialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct MissingItem {
     pub kind: MissingKind,
@@ -264,15 +278,17 @@ impl App {
         // 在列出目录之前领取。扫描期间另外刷新过的项目，以后来的读取为准。
         let reading = self.readings.begin();
         let discovery = self.enumerate(root, ticket, &sink).await?;
-        let (main, linked) = self.group_linked(discovery.projects).await?;
         let mut issues = discovery.issues;
         let mut cancelled = discovery.cancelled;
+        let groups = self.group(discovery.projects).await?;
 
         let writer = self.store.scan_writer(&ticket.generation, &reading);
         let rows = writer
             .apply_projects(
                 &root.id,
-                main.iter()
+                groups
+                    .main
+                    .iter()
                     .map(|item| NewProject {
                         key: item.key.clone(),
                         display_path: display_under(root, &item.key),
@@ -285,22 +301,27 @@ impl App {
 
         // 核实已许可的仓库。未许可的项目到此为止，不会运行任何 Git 命令。
         let mut allowed = Vec::new();
-        for (item, row) in main.iter().zip(rows) {
+        let mut replaced = HashSet::new();
+        for (item, row) in groups.main.iter().zip(rows) {
             match row {
-                Registration::Project(project) => {
-                    allowed.extend(Some(project).filter(|it| it.git_access == GitAccess::Allowed));
-                }
+                Registration::Project(project) => allowed.push(project),
                 Registration::Worktree => {}
-                Registration::Held { project } => issues.push(Issue {
-                    rel: item.rel.clone(),
-                    code: ErrorCode::RepoChanged,
-                    message: format!(
-                        "这里原来是「{project}」的工作树，现在换成了别的内容，但还有任务或书签绑定着它。\
-                         删除或改绑它们之后再扫描，这里会作为新项目列出。"
-                    ),
-                }),
+                Registration::Held { project } => {
+                    replaced.insert(item.key.clone());
+                    issues.push(Issue {
+                        rel: item.rel.clone(),
+                        code: ErrorCode::RepoChanged,
+                        message: format!(
+                            "这里原来是「{project}」的工作树，现在换成了别的内容，但还有任务或书签绑定着它。\
+                             删除或改绑它们之后再扫描，这里会作为新项目列出。"
+                        ),
+                    });
+                }
             }
         }
+        // 工作树的归属项目可能登记在别的工作区。它的工作树有增减，也要一起核实。
+        allowed.extend(groups.owners.values().map(|owner| owner.project.clone()));
+        allowed.retain(|project| project.git_access == GitAccess::Allowed);
         let mut verified = stream::iter(allowed)
             .map(|project| async {
                 if ticket.cancel.is_cancelled() {
@@ -313,6 +334,7 @@ impl App {
             })
             .buffer_unordered(4);
         let mut parents = HashSet::new();
+        let mut unreadable = HashSet::new();
         while let Some(result) = verified.next().await {
             match result {
                 None => cancelled = true,
@@ -324,14 +346,26 @@ impl App {
                     });
                 }
                 Some((_, Err(error))) if !ticket.generation.is_current() => return Err(error),
-                Some((project, Err(error))) => issues.push(issue_for(root, &project.key, error)),
+                Some((project, Err(error))) => {
+                    issues.push(match groups.owners.get(&project.key) {
+                        Some(owner) => Issue {
+                            rel: owner.linked[0].clone(),
+                            code: error.code,
+                            message: format!(
+                                "这是「{}」的工作树，但那个仓库没有核实成功。{}",
+                                project.name, error.message
+                            ),
+                        },
+                        None => issue_for(root, &project.key, error),
+                    });
+                    unreadable.insert(project.id);
+                }
             }
         }
         drop(verified);
 
         for parent in parents {
-            if cancelled || ticket.cancel.is_cancelled() {
-                cancelled = true;
+            if ticket.cancel.is_cancelled() {
                 break;
             }
             let siblings: Vec<_> = discovery
@@ -340,18 +374,28 @@ impl App {
                 .filter(|folder| folder.key.parent().as_ref() == Some(&parent))
                 .cloned()
                 .collect();
-            if let Err(error) = self
-                .match_folders(&parent, &siblings, &ticket.generation, &reading)
-                .await
-            {
-                if !ticket.generation.is_current() {
-                    return Err(error);
+            if siblings.is_empty() {
+                continue;
+            }
+            let matching = Matching {
+                generation: &ticket.generation,
+                reading: &reading,
+                cancel: &ticket.cancel,
+                unreadable: &unreadable,
+            };
+            match self.match_folders(&parent, &siblings, matching).await {
+                Ok(failed) => {
+                    let failed = failed.into_iter();
+                    issues.extend(failed.map(|(key, error)| issue_for(root, &key, error)));
                 }
-                issues.push(issue_for(root, &parent, error));
+                Err(error) if !ticket.generation.is_current() => return Err(error),
+                Err(error) => issues.push(issue_for(root, &parent, error)),
             }
         }
 
         let finished_ms = self.clock.now_ms();
+        // 停止的要求可能在任何一步之后到来。写下完成时间之前再看一次。
+        cancelled |= ticket.cancel.is_cancelled();
         if !cancelled {
             writer.finish_scan(&root.id, finished_ms).await?;
         }
@@ -360,26 +404,19 @@ impl App {
             (false, false) => Completeness::Partial,
             (false, true) => Completeness::Complete,
         };
+
         let known = self.known_in(root).await?;
-        let mut projects: Vec<_> = main
-            .into_iter()
-            .filter_map(|item| {
-                let linked = linked.get(&item.key).cloned().unwrap_or_default();
-                Some(ScannedProject::new(known.at(&item.key)?, item.rel, linked))
-            })
-            .collect();
+        let mut found = groups.found;
+        found.retain(|entry| !replaced.contains(&entry.item.key));
+        let (mut projects, linked) = known.arrange(found);
         let mut folders = Vec::new();
         for folder in discovery.folders {
             // 手工登记过的普通目录算作项目，其余才列为可登记的目录。
             match known.at(&folder.key) {
-                Some(project) => projects.push(ScannedProject::new(project, folder.rel, vec![])),
+                Some(project) => projects.push(ScannedProject::new(project, folder.rel)),
                 None if known.covers(root, &folder.key) => {}
                 None => folders.push(ScannedFolder {
-                    material_of: known
-                        .material_of
-                        .get(&folder.key)
-                        .cloned()
-                        .unwrap_or_default(),
+                    material_of: known.material_of(&folder.key),
                     rel: folder.rel,
                 }),
             }
@@ -390,15 +427,21 @@ impl App {
             finished_ms,
             completeness,
             projects,
+            linked,
             folders,
             skipped: discovery.skipped,
             missing: known.missing,
             issues,
         };
-        if ticket.generation.is_current() {
-            let mut session = self.session.lock().unwrap();
-            session.reports.insert(root.id.clone(), report.clone());
+        if !ticket.generation.is_current() {
+            return Err(StoreError::Superseded.into());
         }
+        let mut session = self.session.lock().unwrap();
+        for other in session.reports.values_mut() {
+            // 互相嵌套的工作区里，另一份报告可能还写着刚刚看到的目录找不到。
+            other.missing.retain(|item| !known.present.contains(item));
+        }
+        session.reports.insert(root.id.clone(), report.clone());
         Ok(report)
     }
 
@@ -431,15 +474,13 @@ impl App {
         .await
     }
 
-    /// 把 `.git` 文件指向已知主仓库的目录并到主项目下，避免一个仓库出现多张卡片。
-    async fn group_linked(
-        &self,
-        found: Vec<FoundProject>,
-    ) -> AppResult<(Vec<FoundProject>, HashMap<PathKey, Vec<String>>)> {
+    /// 把 `.git` 文件指向已知仓库的目录并到它的项目下，避免一个仓库出现多张卡片。
+    async fn group(&self, found: Vec<FoundProject>) -> AppResult<Groups> {
+        let projects = self.store.projects().await?;
         let mut owners: HashMap<PathKey, PathKey> = HashMap::new();
-        for project in self.store.projects().await? {
+        for project in &projects {
             if project.markers.contains(&Marker::Git) {
-                owners.insert(project.key.child(".git"), project.key);
+                owners.insert(project.key.child(".git"), project.key.clone());
             }
         }
         for item in &found {
@@ -450,31 +491,53 @@ impl App {
             };
             owners.insert(common, item.key.clone());
         }
-        let mut main = Vec::new();
-        let mut linked: HashMap<PathKey, Vec<String>> = HashMap::new();
-        for item in found {
-            match &item.git {
-                Some(GitMarker::Linked { common }) if owners.contains_key(common) => linked
-                    .entry(owners[common].clone())
-                    .or_default()
-                    .push(item.rel),
-                _ => main.push(item),
+        // 已经由 Git 核实过的归属最可靠。
+        for (common, owner) in self.store.common_dirs().await? {
+            if let Some(owner) = projects.iter().find(|project| project.id == owner) {
+                owners.insert(common, owner.key.clone());
             }
         }
-        Ok((main, linked))
-    }
 
-    /// 汇总该根已登记的内容，并逐项核对目录是否还在。
-    async fn known_in(&self, root: &Root) -> AppResult<Known> {
-        let roots = self.store.roots().await?;
-        let mut known = Known::default();
-        let mut expected = Vec::new();
-        for project in self.store.projects().await? {
-            if project.root_id != root.id {
+        let mut groups = Groups::default();
+        let mut elsewhere: BTreeMap<PathKey, Vec<String>> = BTreeMap::new();
+        for item in found {
+            let owner = match item.membership() {
+                Membership::Repository(common) => owners.get(&common),
+                Membership::None | Membership::Unclear => None,
+            };
+            let owner = owner.filter(|owner| **owner != item.key).cloned();
+            if let Some(owner) = &owner {
+                let linked = elsewhere.entry(owner.clone()).or_default();
+                linked.push(item.rel.clone());
+            }
+            if owner.is_none() || !matches!(item.git, Some(GitMarker::Linked { .. })) {
+                groups.main.push(item.clone());
+            }
+            groups.found.push(Grouped { item, owner });
+        }
+        for project in projects {
+            if groups.main.iter().any(|item| item.key == project.key) {
                 continue;
             }
+            if let Some(linked) = elsewhere.remove(&project.key) {
+                let key = project.key.clone();
+                groups.owners.insert(key, Owner { project, linked });
+            }
+        }
+        Ok(groups)
+    }
+
+    /// 汇总登记过的内容，并逐项核对它们在这个工作区里的目录是否还在。
+    async fn known_in(&self, root: &Root) -> AppResult<Known> {
+        let catalog = self.store.catalog().await?;
+        let mut expected = Vec::new();
+        for project in &catalog.projects {
+            let own = root.key.contains(&project.key);
             let mut expect = |kind, key: &PathKey, display_path: &str| {
-                if let Some(base) = containing(&roots, key) {
+                // 其他工作区的项目，只核对它在这里的工作树和资料。
+                if let Some(base) =
+                    containing(&catalog.roots, key).filter(|_| own || root.key.contains(key))
+                {
                     let item = MissingItem {
                         kind,
                         project_id: project.id.clone(),
@@ -484,52 +547,114 @@ impl App {
                 }
             };
             expect(MissingKind::Project, &project.key, &project.display_path);
-            for item in self.store.worktrees(&project.id).await? {
-                if item.key != project.key {
-                    expect(MissingKind::Worktree, &item.key, &item.display_path);
+            for tree in catalog.worktrees_of(&project.id) {
+                if tree.key != project.key {
+                    expect(MissingKind::Worktree, &tree.key, &tree.display_path);
                 }
             }
-            for item in self.store.links(&project.id).await? {
-                expect(MissingKind::Material, &item.key, &item.display_path);
-                known
-                    .material_of
-                    .entry(item.key)
-                    .or_default()
-                    .push(project.id.clone());
+            for link in catalog.links_of(&project.id) {
+                expect(MissingKind::Material, &link.key, &link.display_path);
             }
-            known.projects.push(project);
         }
-        known.missing = blocking(move || {
-            Ok::<_, AppError>(
-                expected
-                    .into_iter()
-                    .filter(|(base, key, _)| fs::presence(base, key) == Presence::Missing)
-                    .map(|(_, _, item)| item)
-                    .collect(),
-            )
+        let (missing, present) = blocking(move || {
+            let (mut missing, mut present) = (Vec::new(), Vec::new());
+            for (base, key, item) in expected {
+                match fs::presence(&base, &key) {
+                    Presence::Missing => missing.push(item),
+                    Presence::Present => present.push(item),
+                    Presence::Unknown => {}
+                }
+            }
+            Ok::<_, AppError>((missing, present))
         })
         .await?;
-        Ok(known)
+        Ok(Known {
+            catalog,
+            missing,
+            present,
+        })
     }
 }
 
+/// 一轮扫描找到的项目目录，按仓库归组。
 #[derive(Default)]
+struct Groups {
+    /// 找到的全部目录，按发现的顺序。
+    found: Vec<Grouped>,
+    /// 其中要登记成项目的。已知仓库的工作树不在内。
+    main: Vec<FoundProject>,
+    /// 有工作树在这里，自己却不在 `main` 里的归属项目。
+    owners: BTreeMap<PathKey, Owner>,
+}
+
+struct Grouped {
+    item: FoundProject,
+    /// 根据 `.git` 推断的归属项目的位置。自己就是归属项目时为空。
+    owner: Option<PathKey>,
+}
+
+struct Owner {
+    project: Project,
+    /// 这个工作区里属于它的目录。至少有一个。
+    linked: Vec<String>,
+}
+
+/// 一轮扫描结束时登记着的全部内容。
 struct Known {
-    projects: Vec<Project>,
-    material_of: HashMap<PathKey, Vec<ProjectId>>,
+    catalog: Catalog,
     missing: Vec<MissingItem>,
+    present: Vec<MissingItem>,
 }
 
 impl Known {
     fn at(&self, key: &PathKey) -> Option<&Project> {
-        self.projects.iter().find(|project| &project.key == key)
+        let mut projects = self.catalog.projects.iter();
+        projects.find(|project| &project.key == key)
     }
 
     /// 位于某个已登记的项目里面，不需要再单独登记。整个工作区登记为项目时，里面的目录仍然列出。
     fn covers(&self, root: &Root, key: &PathKey) -> bool {
-        self.projects
-            .iter()
-            .any(|project| project.key != root.key && project.key.contains(key))
+        self.catalog.projects.iter().any(|project| {
+            project.key != root.key && root.key.contains(&project.key) && project.key.contains(key)
+        })
+    }
+
+    fn material_of(&self, key: &PathKey) -> Vec<ProjectId> {
+        let links = self.catalog.links.iter().filter(|link| &link.key == key);
+        links.map(|link| link.project_id.clone()).collect()
+    }
+
+    /// 找到的目录各属于哪个项目。以登记的结果为准，还没有许可的按 `.git` 推断。
+    fn arrange(&self, found: Vec<Grouped>) -> (Vec<ScannedProject>, Vec<LinkedFolder>) {
+        let mut projects = Vec::new();
+        let mut linked = Vec::new();
+        for Grouped { item, owner } in found {
+            if let Some(project) = self.at(&item.key) {
+                projects.push(ScannedProject::new(project, item.rel));
+                continue;
+            }
+            let mut trees = self.catalog.worktrees.iter();
+            let registered = trees
+                .find(|tree| tree.key == item.key)
+                .map(|tree| tree.project_id.clone());
+            let inferred = || Some(self.at(&owner?)?.id.clone());
+            linked.extend(registered.or_else(inferred).map(|project_id| LinkedFolder {
+                rel: item.rel,
+                project_id,
+            }));
+        }
+        // 归属项目也在这一轮找到的，并到它的条目里。
+        linked.retain(|folder| {
+            let owner = projects
+                .iter_mut()
+                .find(|project: &&mut ScannedProject| project.project_id == folder.project_id);
+            match owner {
+                Some(project) => project.linked.push(folder.rel.clone()),
+                None => return true,
+            }
+            false
+        });
+        (projects, linked)
     }
 }
 

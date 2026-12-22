@@ -77,6 +77,17 @@ pub struct MaterialView {
     pub modified_ms: Option<i64>,
     /// 由用户手工添加，不是扫描给出的建议。
     pub manual: bool,
+    /// 目录后来登记成了项目或工作树。关联仍然有效，但需要用户复核。
+    pub registered: Option<RegisteredAs>,
+}
+
+/// 资料目录现在同时是哪个项目，或者哪个项目的工作树。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct RegisteredAs {
+    pub project_id: ProjectId,
+    pub project: String,
+    pub worktree: bool,
 }
 
 impl App {
@@ -98,7 +109,7 @@ impl App {
 
         let mut materials: Vec<_> = catalog
             .links_of(id)
-            .map(|link| material_view(project, link, folders.get(&link.key)))
+            .map(|link| material_view(&catalog, project, link, folders.get(&link.key)))
             .collect();
         sort_materials(&mut materials, &commits);
 
@@ -225,12 +236,15 @@ pub(super) fn presence_in(roots: &[Root], key: &PathKey) -> Presence {
 }
 
 pub(super) fn material_view(
+    catalog: &Catalog,
     project: &Project,
     link: &MaterialLink,
     folder: Option<&FolderState>,
 ) -> MaterialView {
     let evidence = parse_folder_name(project.key.name(), link.key.name());
     let listing: Option<&Arc<Listing>> = folder.and_then(|folder| folder.listing.as_ref());
+    // 隐藏的项目是用户已经排除的误判，不再提醒。
+    let registered = catalog.occupant(&link.key).filter(|item| !item.hidden);
     MaterialView {
         id: link.material_id.clone(),
         folder: link.key.name().to_owned(),
@@ -246,6 +260,11 @@ pub(super) fn material_view(
         modified_ms: listing
             .and_then(|list| list.files().filter_map(|file| file.modified_ms).max()),
         manual: link.manual,
+        registered: registered.map(|item| RegisteredAs {
+            project_id: item.id.clone(),
+            project: item.name.clone(),
+            worktree: item.key != link.key,
+        }),
     }
 }
 

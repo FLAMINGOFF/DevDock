@@ -165,6 +165,21 @@ test('手工添加的资料说明来源，名称里的日期不当作失效的�
   ).toBeVisible()
 })
 
+test('资料目录后来登记成项目时，保留关联并请用户核对', async () => {
+  const registered = { projectId: 'tool', project: '审查工具', worktree: false }
+  const grown = material({ id: 'grown', title: '旧报告', state: 'confirmed', registered })
+  const desk = new Desk({ view: project({ materials: [first, grown] }) })
+  const user = await open(desk)
+  const entry = screen.getByRole('button', { name: /^旧报告/ })
+  expect(within(entry).getByText('已确认')).toBeVisible()
+  expect(within(entry).getByText('请核对')).toBeVisible()
+  expect(screen.queryByText(/原来的关联仍然保留/)).toBeNull()
+  await user.click(entry)
+  expect(screen.getByText(/^这个目录现在也是项目「审查工具」。/)).toBeVisible()
+  await user.click(screen.getByRole('button', { name: '打开「审查工具」' }))
+  expect(desk.got('open_project').at(-1)).toMatchObject({ projectId: 'tool' })
+})
+
 const place = { rootId: 'root', rel: '会议记录', path: 'D:\\work\\会议记录' }
 
 test('手工添加的资料可以先不选版本', async () => {

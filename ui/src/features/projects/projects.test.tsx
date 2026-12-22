@@ -11,6 +11,7 @@ function report(change: Partial<ScanReport> = {}): ScanReport {
     finishedMs: NOW,
     completeness: 'complete',
     projects: [],
+    linked: [],
     folders: [],
     skipped: [],
     missing: [],
@@ -276,6 +277,48 @@ test('移除工作区或项目的途中去了别处，就留在那里', async ()
   await act(async () => removing.resolve())
   expect(await screen.findByText(`已移除工作区 ${root.path}`)).toBeVisible()
   undisturbed()
+})
+
+test('只找到别的项目的工作树时，说明它属于哪个项目并能打开', async () => {
+  const asking = card({ id: 'asking', name: '灯塔', path: 'D:\\else\\灯塔', gitAccess: 'ask' })
+  const desk = new Desk({ overview: overview({ projects: [card(), asking] }) })
+  desk.on('scan_report', () =>
+    report({
+      linked: [
+        { rel: 'Harbor-hotfix', projectId: 'harbor' },
+        { rel: '', projectId: 'asking' },
+        // 扫描之后被移除的项目不再列出。
+        { rel: 'gone', projectId: 'gone' },
+      ],
+    }),
+  )
+  const user = desk.open()
+  await user.click(await screen.findByRole('button', { name: 'work' }))
+  expect(await screen.findByText('这里没有单独的项目，只有其他项目的工作树。')).toBeVisible()
+  expect(screen.getByText('Harbor-hotfix')).toBeVisible()
+  expect(screen.getByText('属于项目「Harbor」')).toBeVisible()
+  expect(screen.getByText('属于项目「灯塔」')).toBeVisible()
+  expect(screen.getAllByText(/允许读取它的 Git 之后才会显示/)).toHaveLength(1)
+  expect(screen.queryByText('gone')).toBeNull()
+  await user.click(screen.getByRole('button', { name: '打开 Harbor' }))
+  expect(await screen.findByRole('heading', { name: 'Harbor', level: 1 })).toBeVisible()
+})
+
+test('目录早已从另一个工作区登记过时，登记之后也能直接打开', async () => {
+  const inner = card({ id: 'notes', rootId: 'inner', name: '笔记', rel: '', markers: [] })
+  const desk = new Desk()
+  desk.on('scan_report', () => report({ folders: [{ rel: '里层/笔记', materialOf: [] }] }))
+  desk.on('register_folder', () => {
+    desk.overview = overview({ projects: [card(), inner] })
+    void desk.tell({ kind: 'catalog' })
+    return 'notes'
+  })
+  desk.on('get_project', () => project({ project: inner, worktrees: [], commits: [] }))
+  const user = desk.open()
+  await user.click(await screen.findByRole('button', { name: 'work' }))
+  await user.click(await screen.findByRole('button', { name: '把 里层/笔记 登记为项目' }))
+  await user.click(await screen.findByRole('button', { name: '打开' }))
+  expect(await screen.findByRole('heading', { name: '笔记', level: 1 })).toBeVisible()
 })
 
 test('目录移走后，核对新位置再改绑', async () => {

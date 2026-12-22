@@ -4,6 +4,7 @@ import { useNavigation } from '../../app/navigation'
 import { useReport, useSpace } from '../../bridge/space'
 import type {
   Issue,
+  LinkedFolder,
   MissingItem,
   Overview,
   RootView,
@@ -74,7 +75,7 @@ export function ScanPage({ root, overview }: { root: RootView; overview: Overvie
 }
 
 function Report({ report, overview }: { report: ScanReport; overview: Overview }) {
-  const { projects, folders, skipped, missing, issues } = report
+  const { projects, linked, folders, skipped, missing, issues } = report
   return (
     <>
       {report.completeness !== 'complete' && (
@@ -85,9 +86,20 @@ function Report({ report, overview }: { report: ScanReport; overview: Overview }
         </p>
       )}
       <Group title="项目" size={projects.length} open>
-        {projects.length === 0 && <p className="cap">没有发现带项目标记的目录。</p>}
+        {projects.length === 0 && (
+          <p className="cap">
+            {linked.length === 0
+              ? '没有发现带项目标记的目录。'
+              : '这里没有单独的项目，只有其他项目的工作树。'}
+          </p>
+        )}
         {projects.map(project => (
           <ProjectRow key={project.projectId} project={project} overview={overview} />
+        ))}
+      </Group>
+      <Group title="其他项目的工作树" size={linked.length} open>
+        {linked.map(folder => (
+          <LinkedRow key={folder.rel} folder={folder} overview={overview} />
         ))}
       </Group>
       <Group title="找不到的目录" size={missing.length} open>
@@ -179,6 +191,29 @@ function ProjectRow({ project, overview }: { project: ScannedProject; overview: 
   )
 }
 
+/** 工作树在这里，它的项目在别处。 */
+function LinkedRow({ folder, overview }: { folder: LinkedFolder; overview: Overview }) {
+  const { openProject } = useNavigation()
+  const card = overview.projects.find(card => card.id === folder.projectId)
+  if (!card) return null
+  return (
+    <div className="row wrap">
+      <Icon name="git" />
+      <div className="grow">
+        <code>{folder.rel || '工作区自身'}</code>
+        <div className="cap facts">
+          <span>属于项目「{card.name}」</span>
+          <code>{card.path}</code>
+          {card.gitAccess !== 'allowed' && <span>允许读取它的 Git 之后才会显示这个工作树</span>}
+        </div>
+      </div>
+      <Button aria-label={`打开 ${card.name}`} onClick={() => openProject(card.id)}>
+        打开
+      </Button>
+    </div>
+  )
+}
+
 function FolderRow(props: { folder: ScannedFolder; report: ScanReport; overview: Overview }) {
   const { folder, report, overview } = props
   const { api } = useSpace()
@@ -186,9 +221,9 @@ function FolderRow(props: { folder: ScannedFolder; report: ScanReport; overview:
   const register = useMutation({
     mutationFn: () => api.registerFolder(report.rootId, folder.rel),
   })
-  // 登记之后报告不会立刻重写，以项目列表为准。
+  // 登记之后报告不会立刻重写，以项目列表为准。它也可能早已从另一个互相嵌套的工作区登记过。
   const registered = overview.projects.find(
-    card => card.rootId === report.rootId && card.rel === folder.rel,
+    card => card.id === register.data || (card.rootId === report.rootId && card.rel === folder.rel),
   )
   const owners = overview.projects.filter(card => folder.materialOf.includes(card.id))
   return (

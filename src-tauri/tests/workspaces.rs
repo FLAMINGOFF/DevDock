@@ -2,12 +2,16 @@
 
 mod support;
 
-use devdock_core::App;
+use std::path::Path;
+
 use devdock_core::adapters::sqlite::ReviewDecision;
-use devdock_core::app::{BookmarkDraft, RootUsage, TaskDraft};
+use devdock_core::app::{
+    BookmarkDraft, Completeness, LinkedFolder, MissingKind, RootUsage, ScanReport, TaskDraft,
+};
 use devdock_core::domain::ids::{MaterialId, ProjectId, RootId};
 use devdock_core::domain::material::LinkState;
 use devdock_core::domain::task::{Program, TaskKind, TaskSpec};
+use devdock_core::{App, ErrorCode};
 use support::*;
 
 /// 直接从数据文件里数出来的记录数量，用来核对预览。
@@ -82,6 +86,26 @@ async fn task(app: &App, project: &ProjectId) {
         spec: TaskSpec::new(TaskKind::Once, program, vec!["test".into()]),
     };
     app.save_task(draft).await.unwrap();
+}
+
+/// 每个项目在报告里的位置和归到它名下的其他目录。
+fn listed(report: &ScanReport) -> Vec<(&str, Vec<&str>)> {
+    let projects = report.projects.iter();
+    let mut listed: Vec<_> = projects
+        .map(|item| {
+            let linked = item.linked.iter().map(|rel| &rel[..]).collect();
+            (&item.rel[..], linked)
+        })
+        .collect();
+    listed.sort_unstable();
+    listed
+}
+
+fn missing(report: &ScanReport) -> Vec<(MissingKind, bool)> {
+    let items = report.missing.iter();
+    items
+        .map(|item| (item.kind, Path::new(&item.display_path).is_dir()))
+        .collect()
 }
 
 #[tokio::test]
@@ -181,4 +205,146 @@ async fn materials_that_another_workspace_still_covers_are_kept() {
 
 async fn link_root(app: &App, project: &ProjectId) -> RootId {
     app.project(project).await.unwrap().root_id
+}
+
+#[tokio::test]
+async fn nested_workspaces_list_the_same_project_without_copying_it() {
+    for inner_first in [false, true] {
+        let bench = Bench::new();
+        bench.folder("组/App", &["go.mod"]);
+        bench.folder("组/随笔", &["一.md"]);
+        bench.folder("外面", &["go.mod"]);
+        let app = bench.open();
+        let (work, team) = (bench.work(), bench.work().join("组"));
+        let mut dirs = [(&work, "组/App"), (&team, "App")];
+        if inner_first {
+            dirs.reverse();
+        }
+        let mut found = Vec::new();
+        for (dir, rel) in dirs {
+            let root = add_root(&app, dir).await;
+            let report = scan(&app, &root).await;
+            assert_eq!(report.completeness, Completeness::Complete);
+            let mut projects = report.projects.into_iter();
+            let project = projects.find(|item| item.rel == rel).expect(rel);
+            found.push((root, project.project_id));
+        }
+        assert_eq!(found[0].1, found[1].1, "先扫描里层：{inner_first}");
+        assert_eq!(app.projects().await.unwrap().len(), 2);
+
+        // 手工登记过的普通目录，在两边都算作项目。
+        let app_id = found[0].1.clone();
+        let (outer, inner) = match inner_first {
+            true => (&found[1].0, &found[0].0),
+            false => (&found[0].0, &found[1].0),
+        };
+        app.register_folder(inner, "随笔").await.unwrap();
+        let report = scan(&app, inner).await;
+        assert_eq!(listed(&report), [("App", vec![]), ("随笔", vec![])]);
+        let report = scan(&app, outer).await;
+        assert_eq!(
+            listed(&report),
+            [("外面", vec![]), ("组/App", vec![]), ("组/随笔", vec![])]
+        );
+        assert!(report.folders.iter().all(|item| item.rel != "组/随笔"));
+
+        // 找不到的目录两边都会说明。放回原处之后，扫描任何一边都不再提示。
+        let away = bench.outside("借走");
+        std::fs::rename(team.join("App"), &away).unwrap();
+        for root in [outer, inner] {
+            let report = scan(&app, root).await;
+            assert_eq!(missing(&report), [(MissingKind::Project, false)]);
+            assert_eq!(report.missing[0].project_id, app_id);
+        }
+        std::fs::rename(&away, team.join("App")).unwrap();
+        assert!(scan(&app, inner).await.missing.is_empty());
+        assert!(app.last_report(outer).unwrap().missing.is_empty());
+    }
+}
+
+#[tokio::test]
+async fn a_workspace_with_only_worktrees_points_to_their_project() {
+    let bench = Bench::new();
+    let repo = bench.repo("App");
+    repo.commit("一", &[("a.txt", "1\n")]);
+    let elsewhere = bench.outside("另一块盘");
+    std::fs::create_dir(&elsewhere).unwrap();
+    repo.detached_worktree(&elsewhere.join("App-hotfix"));
+
+    let git = RecordingGit::new();
+    let app = bench.open_with(git.clone());
+    let main = add_root(&app, &bench.work()).await;
+    scan(&app, &main).await;
+    let project = project_at(&app, "App").await.id;
+    let other = add_root(&app, &elsewhere).await;
+    let belongs = |rel: &str| LinkedFolder {
+        rel: rel.into(),
+        project_id: project.clone(),
+    };
+
+    // 许可之前根据 `.git` 文件推断，不运行 Git，也不另建一张卡片。
+    let report = scan(&app, &other).await;
+    assert_eq!(report.completeness, Completeness::Complete);
+    assert!(report.projects.is_empty(), "{:?}", report.projects);
+    assert_eq!(report.linked, [belongs("App-hotfix")]);
+    assert_eq!(git.dirs(), Vec::<std::path::PathBuf>::new());
+
+    // 许可之后再出现的工作树，只扫描它所在的工作区就会登记。
+    app.set_git_access(&project, true).await.unwrap();
+    assert_eq!(app.worktrees(&project).await.unwrap().len(), 2);
+    repo.detached_worktree(&elsewhere.join("App-second"));
+    let report = scan(&app, &other).await;
+    assert_eq!(
+        report.linked,
+        [belongs("App-hotfix"), belongs("App-second")]
+    );
+    assert_eq!(app.worktrees(&project).await.unwrap().len(), 3);
+    assert_eq!(app.projects().await.unwrap().len(), 1);
+
+    // 主仓库读不到时说明原因，已经登记的工作树不清理。
+    std::fs::remove_dir_all(elsewhere.join("App-second")).unwrap();
+    let head = repo.dir.join(".git/HEAD");
+    std::fs::rename(&head, bench.outside("HEAD")).unwrap();
+    let report = scan(&app, &other).await;
+    assert_eq!(report.completeness, Completeness::Partial);
+    let [issue] = &report.issues[..] else {
+        panic!("{:?}", report.issues);
+    };
+    assert_eq!(issue.rel, "App-hotfix");
+    assert_eq!(issue.code, ErrorCode::NotARepository);
+    assert!(issue.message.contains("「App」"), "{}", issue.message);
+    assert_eq!(app.worktrees(&project).await.unwrap().len(), 3);
+    assert_eq!(missing(&report), [(MissingKind::Worktree, false)]);
+    std::fs::rename(bench.outside("HEAD"), head).unwrap();
+
+    // 两处都在同一个工作区里时，仍然并到项目的条目里。
+    repo.detached_worktree(&bench.work().join("App-near"));
+    let report = scan(&app, &main).await;
+    assert_eq!(listed(&report), [("App", vec!["App-near"])]);
+    assert!(report.linked.is_empty());
+}
+
+#[tokio::test]
+async fn worktrees_of_a_repository_with_its_data_elsewhere_find_their_project() {
+    let bench = Bench::new();
+    let dir = bench.folder("App", &[]);
+    let data = bench.outside("git数据");
+    let place = data.to_str().unwrap();
+    git_in(&dir, &["init", "--quiet", "--separate-git-dir", place, "."]);
+    let repo = Repo { dir };
+    repo.commit("一", &[("a.txt", "1\n")]);
+    let app = bench.open();
+    let (_, project) = scan_allowing(&app, &bench.work(), "App").await;
+
+    // 从工作树的 `.git` 只能看到数据目录，要靠核实过的登记才知道属于哪个项目。
+    let elsewhere = bench.outside("另一块盘");
+    std::fs::create_dir(&elsewhere).unwrap();
+    repo.detached_worktree(&elsewhere.join("App-hotfix"));
+    let other = add_root(&app, &elsewhere).await;
+    let report = scan(&app, &other).await;
+    assert!(report.issues.is_empty(), "{:?}", report.issues);
+    assert_eq!(report.linked.len(), 1, "{:?}", report.projects);
+    assert_eq!(report.linked[0].project_id, project.id);
+    assert_eq!(app.worktrees(&project.id).await.unwrap().len(), 2);
+    assert_eq!(app.projects().await.unwrap().len(), 1);
 }

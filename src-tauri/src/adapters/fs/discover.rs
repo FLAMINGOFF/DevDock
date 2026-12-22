@@ -137,7 +137,7 @@ enum GitEntry {
     Submodule,
 }
 
-/// 逐级枚举。`cancelled` 在每个目录开始前检查，取消时返回已经核实的部分。
+/// 逐级枚举。`cancelled` 在每个目录开始前和每一级结束后检查，取消时返回已经核实的部分。
 pub fn discover(
     root: &PathKey,
     limits: &Limits,
@@ -168,6 +168,8 @@ pub fn discover(
             }
         }
         progress(visited, found.projects.len());
+        // 最后一级读完之后才停止，同样算没有做完。
+        found.cancelled |= cancelled();
         if found.cancelled {
             break;
         }

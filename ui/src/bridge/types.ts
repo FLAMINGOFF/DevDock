@@ -157,6 +157,12 @@ export type LinkSeen = { state: LinkState, oid: Oid | null, };
 
 export type LinkState = "candidate" | "confirmed" | "ignored";
 
+export type LinkedFolder = { rel: string,
+/**
+ * 它归入的项目。
+ */
+projectId: ProjectId, };
+
 export type LocalChange = { kind: ChangeKind,
 /**
  * 二进制文件或仅权限变化时为空。
@@ -267,7 +273,11 @@ modifiedMs: number | null,
 /**
  * 由用户手工添加，不是扫描给出的建议。
  */
-manual: boolean, };
+manual: boolean,
+/**
+ * 目录后来登记成了项目或工作树。关联仍然有效，但需要用户复核。
+ */
+registered: RegisteredAs | null, };
 
 export type MissingItem = { kind: MissingKind, projectId: ProjectId, displayPath: string, };
 
@@ -383,6 +393,11 @@ jsonEquals?: Record<string, string | number | boolean | null>,
  * 启动多久之后仍不符合，就标为未就绪。
  */
 timeoutMs: number, };
+
+/**
+ * 资料目录现在同时是哪个项目，或者哪个项目的工作树。
+ */
+export type RegisteredAs = { projectId: ProjectId, project: string, worktree: boolean, };
 
 export type RelocationPreview = { projectId: ProjectId, oldPath: string, place: Place, sameName: boolean,
 /**
@@ -526,7 +541,11 @@ export type ScanEvent = { "kind": "started", rootId: RootId, generation: number,
 /**
  * 一轮扫描的结果，供「扫描结果」页展示。
  */
-export type ScanReport = { rootId: RootId, generation: number, finishedMs: number, completeness: Completeness, projects: Array<ScannedProject>, folders: Array<ScannedFolder>, skipped: Array<Skipped>, missing: Array<MissingItem>, issues: Array<Issue>, };
+export type ScanReport = { rootId: RootId, generation: number, finishedMs: number, completeness: Completeness, projects: Array<ScannedProject>,
+/**
+ * 属于另一处项目的工作树。那个项目不在这个工作区里，或者这一轮没有扫描到它。
+ */
+linked: Array<LinkedFolder>, folders: Array<ScannedFolder>, skipped: Array<Skipped>, missing: Array<MissingItem>, issues: Array<Issue>, };
 
 export type ScannedFolder = { rel: string,
 /**
@@ -536,7 +555,7 @@ materialOf: Array<ProjectId>, };
 
 export type ScannedProject = { projectId: ProjectId, name: string, rel: string, markers: Array<Marker>, gitAccess: GitAccess,
 /**
- * 根据 `.git` 文件推断属于本仓库的目录。许可后由 Git 核实。
+ * 这个工作区里属于同一仓库的其他目录。许可之前根据 `.git` 文件推断，许可后由 Git 核实。
  */
 linked: Array<string>, };
 

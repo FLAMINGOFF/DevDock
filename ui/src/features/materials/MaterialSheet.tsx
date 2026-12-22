@@ -9,11 +9,13 @@ import type {
   MaterialView,
   OpenTarget,
   ProjectView,
+  RegisteredAs,
   ReviewDecision,
   WorktreeView,
 } from '../../bridge/types'
 import { Button, IconButton } from '../../components/Button'
 import { Loading, Time } from '../../components/bits'
+import { Icon } from '../../components/Icon'
 import { Problem } from '../../components/Problem'
 import { RevisionDialog } from '../revisions/RevisionDialog'
 import { Files } from './Files'
@@ -90,6 +92,7 @@ export function MaterialSheet({ view, tree, material, chosen, file, next }: Prop
         <StateTag material={material} />
       </header>
       {material.presence === 'missing' && <Move view={view} material={material} />}
+      {material.registered && <Registered now={material.registered} />}
       {detail.data ? (
         <Evidence view={view} detail={detail.data} busy={review.isPending} onConfirm={confirm} />
       ) : (
@@ -208,6 +211,25 @@ function Decisions(props: {
         忽略建议
       </Button>
     </>
+  )
+}
+
+/** 资料目录后来成了项目。用户做过的选择保留着，是否还要这条关联由用户决定。 */
+function Registered({ now }: { now: RegisteredAs }) {
+  const { openProject } = useNavigation()
+  return (
+    <div className="problem">
+      <Icon name="warning" />
+      <p>
+        {now.worktree
+          ? `这个目录现在是项目「${now.project}」的一个工作树。`
+          : `这个目录现在也是项目「${now.project}」。`}
+        原来的关联仍然保留，请核对是否还需要。
+      </p>
+      <div className="bar">
+        <Button onClick={() => openProject(now.projectId)}>打开「{now.project}」</Button>
+      </div>
+    </div>
   )
 }
 

@@ -4,6 +4,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use serde::Serialize;
+use tokio_util::sync::CancellationToken;
 use ts_rs::TS;
 
 use super::access::verify_in_roots;
@@ -42,16 +43,34 @@ pub struct MaterialDetail {
     pub issue: Option<AppError>,
 }
 
+/// 一次匹配以什么为准，以及什么时候该停下。
+pub(super) struct Matching<'a> {
+    pub generation: &'a Generation,
+    /// 列出目录之前领取的序号。
+    pub reading: &'a Reading,
+    /// 停止之后不再查询，已经查完的目录照常写入。
+    pub cancel: &'a CancellationToken,
+    /// 刚刚核实过、确定读不到仓库的项目。
+    pub unreadable: &'a HashSet<ProjectId>,
+}
+
 impl App {
     pub async fn material_detail(
         &self,
         project: &ProjectId,
         material: &MaterialId,
     ) -> AppResult<MaterialDetail> {
-        let link = self.store.link(project, material).await?;
-        let project = self.store.project(project).await?;
-        let roots = self.store.roots().await?;
-        let folders = self.read_folders(&roots, vec![link.key.clone()]).await?;
+        let catalog = self.store.catalog().await?;
+        let link = catalog
+            .links_of(project)
+            .find(|link| &link.material_id == material)
+            .ok_or_else(|| AppError::not_found("资料"))?;
+        let project = catalog
+            .project(project)
+            .ok_or_else(|| AppError::not_found("项目"))?;
+        let folders = self
+            .read_folders(&catalog.roots, vec![link.key.clone()])
+            .await?;
         let folder = folders.get(&link.key);
         let listing = folder.and_then(|folder| folder.listing.as_deref());
 
@@ -61,13 +80,13 @@ impl App {
             Some(RevHint::Many(texts)) => texts.clone(),
             None => Vec::new(),
         };
-        let explained = self.explain(&project, &link, &hints).await;
+        let explained = self.explain(project, link, &hints).await;
         let (resolution, commits, issue) = match explained {
             Ok((resolution, commits)) => (resolution, commits, None),
             Err(error) => (None, Vec::new(), Some(error)),
         };
         Ok(MaterialDetail {
-            material: material_view(&project, &link, folder),
+            material: material_view(&catalog, project, link, folder),
             hints,
             resolution,
             commits,
@@ -114,10 +133,8 @@ impl App {
         }
         let (root, key) = self.locate_place(root, rel).await?;
         let catalog = self.store.catalog().await?;
-        let occupied = catalog.roots.iter().any(|root| root.key == key)
-            || catalog.projects.iter().any(|item| item.key == key)
-            || catalog.worktrees.iter().any(|item| item.key == key);
-        if occupied {
+        let is_root = catalog.roots.iter().any(|root| root.key == key);
+        if is_root || catalog.occupant(&key).is_some() {
             return Err(AppError::invalid(
                 "这个目录已经是工作区、项目或工作树，不能再作为资料。",
             ));
@@ -199,55 +216,75 @@ impl App {
                 .map_err(|error| AppError::new(ErrorCode::AccessDenied, error.to_string()))
         })
         .await?;
-        self.match_folders(&parent, &folders, generation, &reading)
-            .await
+        let matching = Matching {
+            generation,
+            reading: &reading,
+            cancel: &CancellationToken::new(),
+            unreadable: &HashSet::new(),
+        };
+        let failed = self.match_folders(&parent, &folders, matching).await?;
+        // 旁边的项目读不到时，由它自己的页面说明。
+        match failed.into_iter().find(|(key, _)| key == &project.key) {
+            Some((_, error)) => Err(error),
+            None => Ok(()),
+        }
     }
 
-    /// 匹配同一个上级目录下的项目与普通目录。
+    /// 匹配同一个上级目录下的项目与普通目录。返回这一轮解析出错的项目的位置和原因。
     ///
     /// 先按项目名边界精确匹配，再到各候选仓库里解析。多个仓库都能解析时各记一条候选，
-    /// 不按名字长短或相似度替用户选择。
+    /// 不按名字长短或相似度替用户选择。一个仓库出错只影响它自己：它已有的候选保持不变，其余
+    /// 项目照常更新。
     pub(super) async fn match_folders(
         &self,
         parent: &PathKey,
         folders: &[FoundFolder],
-        generation: &Generation,
-        reading: &Reading,
-    ) -> AppResult<()> {
-        let roots = self.store.roots().await?;
-        let all = self.store.projects().await?;
-        let mut projects = Vec::new();
-        let mut occupied: HashSet<PathKey> = all.iter().map(|item| item.key.clone()).collect();
-        for project in all {
-            for worktree in self.store.worktrees(&project.id).await? {
-                occupied.insert(worktree.key);
-            }
+        matching: Matching<'_>,
+    ) -> AppResult<Vec<(PathKey, AppError)>> {
+        let catalog = self.store.catalog().await?;
+        let projects = catalog.projects.iter().map(|item| &item.key);
+        let worktrees = catalog.worktrees.iter().map(|item| &item.key);
+        let occupied: HashSet<&PathKey> = projects.chain(worktrees).collect();
+        let mut neighbours = Vec::new();
+        for project in &catalog.projects {
             let adjacent = project.key.parent().as_ref() == Some(parent);
             if adjacent && project.git_access == GitAccess::Allowed {
-                // 读不到仓库的项目不参与本轮匹配，它已有的候选保持不变。
-                if let Ok(scope) = self.git_scope(&project.id, None).await {
-                    projects.push((project, scope.dir));
-                }
+                let dir = match matching.unreadable.contains(&project.id) {
+                    true => None,
+                    false => self.git_scope(&project.id, None).await.ok(),
+                };
+                neighbours.push(Neighbour {
+                    project,
+                    dir: dir.map(|scope| scope.dir),
+                });
             }
         }
 
-        let mut checked: HashMap<ProjectId, Vec<PathKey>> = HashMap::new();
+        let mut checked = Vec::new();
         let mut found: HashMap<ProjectId, Vec<FoundMaterial>> = HashMap::new();
-        let mut resolver = Resolver::new(self);
+        let mut resolver = Resolver {
+            app: self,
+            cancel: matching.cancel,
+            neighbours,
+            failed: Vec::new(),
+            cache: HashMap::new(),
+        };
         for folder in folders {
+            if matching.cancel.is_cancelled() {
+                break;
+            }
             if occupied.contains(&folder.key) {
+                // 登记成项目或工作树之后不再是资料，留下的旧建议一并收回。
+                checked.push(folder.key.clone());
                 continue;
             }
-            let Some(root) = containing(&roots, &folder.key) else {
+            let Some(root) = containing(&catalog.roots, &folder.key) else {
                 continue;
             };
-            let evidence = resolver.evidence_for(&projects, folder.key.name()).await?;
-            for (project, _) in &projects {
-                checked
-                    .entry(project.id.clone())
-                    .or_default()
-                    .push(folder.key.clone());
-            }
+            let Some(evidence) = resolver.evidence_for(folder.key.name()).await else {
+                continue;
+            };
+            checked.push(folder.key.clone());
             for (project, item) in evidence {
                 found.entry(project).or_default().push(FoundMaterial {
                     root_id: root.id.clone(),
@@ -258,12 +295,17 @@ impl App {
                 });
             }
         }
-        let writer = self.store.scan_writer(generation, reading);
-        for (project, keys) in checked {
-            let items = found.remove(&project).unwrap_or_default();
-            writer.apply_materials(&project, keys, items).await?;
+        let writer = self
+            .store
+            .scan_writer(matching.generation, matching.reading);
+        let readable = resolver.neighbours.iter().filter(|it| it.dir.is_some());
+        for Neighbour { project, .. } in readable {
+            let items = found.remove(&project.id).unwrap_or_default();
+            writer
+                .apply_materials(&project.id, checked.clone(), items)
+                .await?;
         }
-        Ok(())
+        Ok(resolver.failed)
     }
 
     /// 确认、忽略或恢复一条关联。确认前重新核实提交与目录都还在。
@@ -298,34 +340,49 @@ impl App {
     }
 }
 
+/// 同一个上级目录下、已经许可的一个项目。
+struct Neighbour<'a> {
+    project: &'a Project,
+    /// 可以查询的目录。读不到仓库时为空，这一轮不改动它的候选。
+    dir: Option<PathBuf>,
+}
+
 /// 一轮匹配中重复出现的短号只查询一次。
 struct Resolver<'a> {
     app: &'a App,
+    cancel: &'a CancellationToken,
+    neighbours: Vec<Neighbour<'a>>,
+    failed: Vec<(PathKey, AppError)>,
     cache: HashMap<(ProjectId, HexPrefix), Resolution>,
 }
 
-impl<'a> Resolver<'a> {
-    fn new(app: &'a App) -> Self {
-        Self {
-            app,
-            cache: HashMap::new(),
-        }
-    }
-
-    async fn evidence_for(
-        &mut self,
-        projects: &[(Project, PathBuf)],
-        folder: &str,
-    ) -> AppResult<Vec<(ProjectId, Evidence)>> {
+impl Resolver<'_> {
+    /// 目录名符合哪些项目。中途停止，或者说不清属于谁时返回空，已有的记录保持不变。
+    async fn evidence_for(&mut self, folder: &str) -> Option<Vec<(ProjectId, Evidence)>> {
         let mut evidence = Vec::new();
-        for (project, dir) in projects {
+        let mut unclear = false;
+        for index in 0..self.neighbours.len() {
+            let Neighbour { project, dir } = &self.neighbours[index];
             let Some(NameEvidence { hint, .. }) = parse_folder_name(project.key.name(), folder)
             else {
                 continue;
             };
+            let Some(dir) = dir.clone() else {
+                unclear = true;
+                continue;
+            };
+            let project = *project;
             let resolution = match &hint {
                 RevHint::Many(_) => Resolution::SeveralHints,
-                RevHint::One { prefix, .. } => self.resolve(project, dir, prefix).await?,
+                RevHint::One { prefix, .. } => match self.resolve(project, &dir, prefix).await? {
+                    Ok(resolution) => resolution,
+                    Err(error) => {
+                        self.failed.push((project.key.clone(), error));
+                        self.neighbours[index].dir = None;
+                        unclear = true;
+                        continue;
+                    }
+                },
             };
             if let Some(item) = as_candidate(&hint, resolution) {
                 evidence.push((project.id.clone(), item));
@@ -337,22 +394,35 @@ impl<'a> Resolver<'a> {
             .any(|(_, item)| item.resolution.commit().is_some())
         {
             evidence.retain(|(_, item)| item.resolution.commit().is_some());
+        } else if unclear {
+            // 也许正好属于那个读不到的仓库。
+            return None;
         }
-        Ok(evidence)
+        Some(evidence)
     }
 
+    /// 停止时返回空，并放弃正在进行的查询。
     async fn resolve(
         &mut self,
         project: &Project,
         dir: &Path,
         prefix: &HexPrefix,
-    ) -> AppResult<Resolution> {
+    ) -> Option<AppResult<Resolution>> {
         let key = (project.id.clone(), prefix.clone());
         if let Some(known) = self.cache.get(&key) {
-            return Ok(known.clone());
+            return Some(Ok(known.clone()));
         }
-        let resolution = self.app.resolve_prefix(dir, prefix).await?;
-        self.cache.insert(key, resolution.clone());
-        Ok(resolution)
+        let resolved = tokio::select! {
+            biased;
+            () = self.cancel.cancelled() => return None,
+            resolved = self.app.resolve_prefix(dir, prefix) => resolved,
+        };
+        Some(match resolved {
+            Ok(resolution) => {
+                self.cache.insert(key, resolution.clone());
+                Ok(resolution)
+            }
+            Err(error) => Err(error.into()),
+        })
     }
 }

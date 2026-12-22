@@ -265,6 +265,22 @@ impl ProjectStore {
         .await
     }
 
+    /// 全部核实过的仓库，各自的公共 Git 目录和归属的项目。
+    pub async fn common_dirs(&self) -> StoreResult<Vec<(PathKey, ProjectId)>> {
+        self.read(|tx| {
+            collect(
+                tx,
+                "SELECT common_dir_key, project_id FROM repositories",
+                [],
+                |row| {
+                    let common_dir = PathKey::from_stored(row.get(0)?);
+                    Ok((common_dir, ProjectId::from(row.get::<_, String>(1)?)))
+                },
+            )
+        })
+        .await
+    }
+
     pub async fn worktrees(&self, project: &ProjectId) -> StoreResult<Vec<Worktree>> {
         let project = project.clone();
         self.read(move |tx| worktrees(tx, &project)).await
@@ -492,6 +508,7 @@ fn upsert_project(
             markers,
         ],
     )?;
+    materials::withdraw(tx, &item.key, None)?;
     Ok(Registration::Project(tx.query_row(
         &format!("{SELECT_PROJECT} WHERE path_key = ?1"),
         [item.key.as_str()],
@@ -628,6 +645,8 @@ fn upsert_worktree(
     checked_ms: i64,
     reading: &Reading,
 ) -> StoreResult<Placed> {
+    // 已经核实是工作树，旧的资料建议不再成立。
+    materials::withdraw(tx, &item.key, None)?;
     let head = item.head.as_ref().map(Oid::as_str);
     let existing: Option<String> = tx
         .query_row(

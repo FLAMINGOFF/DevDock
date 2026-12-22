@@ -148,6 +148,7 @@ function Group(props: {
             <span className="cap facts">
               {material.title && <span>{material.folder}</span>}
               <StateTag material={material} />
+              {material.registered && <Tag tone="warn">请核对</Tag>}
             </span>
           </span>
           <Icon name="arrow" />

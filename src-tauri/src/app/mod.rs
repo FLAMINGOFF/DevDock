@@ -38,13 +38,13 @@ pub use launch::{Blocker, Occupant, PortPlan, ProgramFile, RunPreview};
 pub use material::MaterialDetail;
 pub use open::OpenTarget;
 pub use overview::{BookmarkView, Overview, ProjectCard, RootView};
-pub use project::{MaterialView, ProjectView, WorktreeView};
+pub use project::{MaterialView, ProjectView, RegisteredAs, WorktreeView};
 pub use relocate::{KnownCommits, RelocationPreview};
 pub use roots::{Place, RootUsage};
 pub use run::{RunFrame, RunView, Stopping};
 pub use scan::{
-    Completeness, MissingItem, MissingKind, ScanEvent, ScanReport, ScanSink, ScannedFolder,
-    ScannedProject,
+    Completeness, LinkedFolder, MissingItem, MissingKind, ScanEvent, ScanReport, ScanSink,
+    ScannedFolder, ScannedProject,
 };
 pub use search::{HitKind, SearchHit, SearchResults};
 pub use settings::{GitTool, Tools, editor_not_set, git_program};
