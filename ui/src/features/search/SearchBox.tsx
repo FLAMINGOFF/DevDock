@@ -30,6 +30,12 @@ export function SearchBox() {
     placeholderData: keepPreviousData,
   })
   const hits = wanted === '' ? [] : (results.data?.hits ?? [])
+  const shown = open && wanted !== ''
+  // 新的结果到达之前继续显示上一次的，免得列表闪动，但那些不是现在要找的，不能选。
+  const settled = wanted === text.trim() && results.data !== undefined && !results.isPlaceholderData
+  // 重新查找之后，结果可能比原来少。
+  const index = Math.min(active, hits.length - 1)
+  const selected = shown && settled ? hits[index] : undefined
 
   useEffect(() => {
     const onKey = (event: globalThis.KeyboardEvent) => {
@@ -59,16 +65,13 @@ export function SearchBox() {
     // 这时的按键在操作输入法的候选词。
     if (event.nativeEvent.isComposing) return
     if (event.key === 'Escape') setOpen(false)
-    if (hits.length === 0) return
+    if (event.key === 'Enter' && selected) pick(selected)
     const step = { ArrowDown: 1, ArrowUp: -1 }[event.key]
-    if (step) {
-      event.preventDefault()
-      setActive(active => (active + step + hits.length) % hits.length)
-    }
-    const hit = hits[active]
-    if (event.key === 'Enter' && hit) pick(hit)
+    if (!step || hits.length === 0) return
+    event.preventDefault()
+    if (!shown) setOpen(true)
+    else if (settled) setActive((index + step + hits.length) % hits.length)
   }
-  const shown = open && wanted !== ''
   return (
     <search
       className="search"
@@ -84,7 +87,7 @@ export function SearchBox() {
         aria-label="搜索"
         aria-expanded={shown}
         aria-controls={list}
-        aria-activedescendant={shown && hits[active] ? `${list}-${active}` : undefined}
+        aria-activedescendant={selected && `${list}-${index}`}
         placeholder="搜索项目、分支、提交编号或资料"
         value={text}
         onChange={event => {
@@ -93,22 +96,24 @@ export function SearchBox() {
           setOpen(true)
         }}
         onFocus={() => setOpen(true)}
+        onClick={() => setOpen(true)}
         onKeyDown={onKeyDown}
       />
       {shown && (
         <div className="hits">
-          <div id={list} role="listbox" aria-label="搜索结果">
-            {hits.map((hit, index) => (
+          <div id={list} role="listbox" aria-label="搜索结果" aria-busy={!settled}>
+            {hits.map((hit, order) => (
               <button
                 // 同一个位置可能因名称和版本各命中一次，用顺序区分。
-                key={index}
-                id={`${list}-${index}`}
+                key={order}
+                id={`${list}-${order}`}
                 type="button"
                 role="option"
                 tabIndex={-1}
-                aria-selected={index === active}
+                aria-selected={hit === selected}
+                aria-disabled={!settled}
                 className="hit"
-                onClick={() => pick(hit)}
+                onClick={() => settled && pick(hit)}
               >
                 <Tag>{KINDS[hit.kind]}</Tag>
                 <span className="grow">
@@ -120,8 +125,9 @@ export function SearchBox() {
               </button>
             ))}
           </div>
-          {results.data && hits.length === 0 && <p className="cap">没有找到。</p>}
-          {results.data?.incomplete && (
+          {!settled && !results.error && <p className="cap waiting">正在查找…</p>}
+          {settled && hits.length === 0 && <p className="cap">没有找到。</p>}
+          {settled && results.data.incomplete && (
             <p className="cap">结果可能不完整：文件名索引还在建立，或内容超出上限。</p>
           )}
           {results.error && <p className="cap warn">{results.error.message}</p>}

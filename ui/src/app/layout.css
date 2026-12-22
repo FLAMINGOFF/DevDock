@@ -164,12 +164,31 @@ main > header {
   width: 40px;
 }
 
+/* 上一次的结果，还不能选。稍等一会儿才显出来，免得每输入一个字都闪一下。 */
+.hit[aria-disabled="true"] {
+  opacity: 0.55;
+  cursor: default;
+  transition: opacity 0s 0.25s;
+}
+
+.hits > .waiting {
+  overflow: hidden;
+  animation: late 0.25s step-end both;
+}
+
+@keyframes late {
+  from {
+    height: 0;
+    padding-block: 0;
+  }
+}
+
 .hit > .grow {
   display: grid;
 }
 
 .hit[aria-selected="true"],
-.hit:hover {
+.hit:hover:not([aria-disabled="true"]) {
   background: var(--soft);
 }
 
