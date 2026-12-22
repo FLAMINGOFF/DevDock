@@ -3,9 +3,12 @@
 //! 所有读写排队进入同一个线程，每次操作是一个短事务。闭包里拿不到异步能力，因此事务不可能
 //! 跨越 Git 查询或等待进程。业务层只见到语义方法，SQL 不离开本模块。
 
+mod bookmarks;
 mod catalog;
 mod materials;
 mod migrate;
+mod relocate;
+mod settings;
 
 use std::path::Path;
 use std::sync::mpsc;
@@ -15,8 +18,11 @@ use std::time::Duration;
 use rusqlite::{Connection, Transaction, TransactionBehavior};
 use tokio::sync::oneshot;
 
-pub use catalog::{FoundRepository, FoundWorktree, NewProject, RepositoryOutcome};
+pub use catalog::{
+    FoundRepository, FoundWorktree, NewProject, ProjectEdit, Rehome, RepositoryOutcome,
+};
 pub use materials::{FoundMaterial, LinkSeen, ReviewDecision};
+pub use relocate::Relocation;
 
 use crate::domain::scan::Generation;
 use crate::error::{AppError, ErrorCode};

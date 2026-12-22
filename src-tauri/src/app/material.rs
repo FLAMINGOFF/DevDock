@@ -1,25 +1,182 @@
-//! 资料候选的匹配与人工确认。
+//! 资料候选的匹配、依据展示与人工确认。
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
+use serde::Serialize;
+use ts_rs::TS;
+
 use super::access::{containing, verify_in_roots};
+use super::project::{MaterialView, material_view};
 use super::repository::display_under;
+use super::updates::Change;
 use super::{App, blocking};
 use crate::adapters::fs::discover::{FoundFolder, sibling_folders};
-use crate::adapters::git::GitResult;
+use crate::adapters::fs::listing::FolderEntry;
+use crate::adapters::git::{CommitInfo, GitResult};
 use crate::adapters::sqlite::{FoundMaterial, LinkSeen, ReviewDecision};
 use crate::domain::catalog::{GitAccess, MaterialLink, Project};
-use crate::domain::ids::{MaterialId, ProjectId};
+use crate::domain::ids::{MaterialId, ProjectId, RootId};
 use crate::domain::location::PathKey;
 use crate::domain::material::{
     Evidence, NameEvidence, Resolution, RevHint, as_candidate, parse_folder_name,
 };
-use crate::domain::oid::HexPrefix;
+use crate::domain::oid::{HexPrefix, Oid};
 use crate::domain::scan::Generation;
 use crate::error::{AppError, AppResult, ErrorCode};
 
+/// 一份资料的匹配依据和文件清单。
+#[derive(Debug, Clone, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct MaterialDetail {
+    pub material: MaterialView,
+    /// 目录名里的短号，可能不止一个。手工添加且名称不含短号时为空。
+    pub hints: Vec<String>,
+    /// 用目录名里的短号重新解析的结果。
+    pub resolution: Option<Resolution>,
+    /// 短号可能对应的提交，以及资料当前关联的提交。
+    pub commits: Vec<CommitInfo>,
+    pub entries: Vec<FolderEntry>,
+    pub entries_truncated: bool,
+    /// 暂时读不到仓库的原因。
+    pub issue: Option<AppError>,
+}
+
 impl App {
+    pub async fn material_detail(
+        &self,
+        project: &ProjectId,
+        material: &MaterialId,
+    ) -> AppResult<MaterialDetail> {
+        let link = self.store.link(project, material).await?;
+        let project = self.store.project(project).await?;
+        let roots = self.store.roots().await?;
+        let folders = self.read_folders(&roots, vec![link.key.clone()]).await?;
+        let folder = folders.get(&link.key);
+        let listing = folder.and_then(|folder| folder.listing.as_deref());
+
+        let evidence = parse_folder_name(project.key.name(), link.key.name());
+        let hints = match evidence.as_ref().map(|evidence| &evidence.hint) {
+            Some(RevHint::One { text, .. }) => vec![text.clone()],
+            Some(RevHint::Many(texts)) => texts.clone(),
+            None => Vec::new(),
+        };
+        let explained = self.explain(&project, &link, &hints).await;
+        let (resolution, commits, issue) = match explained {
+            Ok((resolution, commits)) => (resolution, commits, None),
+            Err(error) => (None, Vec::new(), Some(error)),
+        };
+        Ok(MaterialDetail {
+            material: material_view(&project, &link, folder),
+            hints,
+            resolution,
+            commits,
+            entries: listing.map(|list| list.entries.clone()).unwrap_or_default(),
+            entries_truncated: listing.is_some_and(|list| list.truncated),
+            issue,
+        })
+    }
+
+    async fn explain(
+        &self,
+        project: &Project,
+        link: &MaterialLink,
+        hints: &[String],
+    ) -> AppResult<(Option<Resolution>, Vec<CommitInfo>)> {
+        let scope = self.git_scope(&project.id, None).await?;
+        let mut oids: Vec<Oid> = link.oid.iter().cloned().collect();
+        let mut resolution = (hints.len() > 1).then_some(Resolution::SeveralHints);
+        for hint in hints {
+            let Some(prefix) = HexPrefix::parse(hint) else {
+                continue;
+            };
+            let found = self.resolve_prefix(&scope.dir, &prefix).await?;
+            oids.extend(found.candidates());
+            resolution.get_or_insert(found);
+        }
+        oids.sort_unstable();
+        oids.dedup();
+        let commits = self.git().commits(&scope.dir, &oids).await?;
+        Ok((resolution, commits))
+    }
+
+    /// 手工把一个目录加为资料。选定版本时直接确认，否则留作待确认。
+    pub async fn attach_material(
+        &self,
+        project: &ProjectId,
+        root: &RootId,
+        rel: &str,
+        oid: Option<Oid>,
+    ) -> AppResult<MaterialId> {
+        let scope = self.git_scope(project, None).await?;
+        if let Some(oid) = &oid {
+            self.require_commit(&scope.dir, oid).await?;
+        }
+        let (root, key) = self.locate_place(root, rel).await?;
+        let catalog = self.store.catalog().await?;
+        let occupied = catalog.roots.iter().any(|root| root.key == key)
+            || catalog.projects.iter().any(|item| item.key == key)
+            || catalog.worktrees.iter().any(|item| item.key == key);
+        if occupied {
+            return Err(AppError::invalid(
+                "这个目录已经是工作区、项目或工作树，不能再作为资料。",
+            ));
+        }
+        let name = self.store.project(project).await?.key.name().to_owned();
+        let hint = parse_folder_name(&name, key.name()).map(|evidence| evidence.hint.text());
+        let item = FoundMaterial {
+            root_id: root.id.clone(),
+            display_path: display_under(&root, &key),
+            key,
+            hint: hint.unwrap_or_default(),
+            oid,
+        };
+        let link = self.store.attach_material(project, item).await?;
+        let _ = self.index_project(project).await;
+        self.updates.publish(Change::Project {
+            project_id: project.clone(),
+        });
+        Ok(link.material_id)
+    }
+
+    /// 资料目录移动后，由用户指定新位置。关联与书签保持不变。
+    pub async fn relocate_material(
+        &self,
+        project: &ProjectId,
+        material: &MaterialId,
+        root: &RootId,
+        rel: &str,
+    ) -> AppResult<()> {
+        let link = self.store.link(project, material).await?;
+        let (root, key) = self.locate_place(root, rel).await?;
+        let roots = self.store.roots().await?;
+        if verify_in_roots(&roots, &link.key).await.is_ok() {
+            return Err(AppError::invalid("原来的目录还在，不需要重新定位。"));
+        }
+        let display_path = display_under(&root, &key);
+        self.store
+            .relocate_material(material, &root.id, &key, &display_path)
+            .await?;
+        let _ = self.index_project(project).await;
+        self.updates.publish(Change::Catalog);
+        self.updates.publish(Change::Project {
+            project_id: project.clone(),
+        });
+        Ok(())
+    }
+
+    async fn require_commit(&self, dir: &Path, oid: &Oid) -> AppResult<()> {
+        let known = self.git().commits(dir, std::slice::from_ref(oid)).await?;
+        if known.is_empty() {
+            return Err(AppError::new(
+                ErrorCode::UnknownRev,
+                "本地仓库里没有这个提交，请先选择另一个版本。",
+            )
+            .with("oid", oid.as_str()));
+        }
+        Ok(())
+    }
+
     /// 列出项目旁边的普通目录并重新匹配。项目就是工作区根时，旁边的目录不在授权范围内。
     pub(super) async fn match_siblings_of(
         &self,
@@ -116,23 +273,16 @@ impl App {
     ) -> AppResult<MaterialLink> {
         if let ReviewDecision::Confirm { oid } = &decision {
             let scope = self.git_scope(project, None).await?;
-            if self
-                .git
-                .commits(&scope.dir, std::slice::from_ref(oid))
-                .await?
-                .is_empty()
-            {
-                return Err(AppError::new(
-                    ErrorCode::UnknownRev,
-                    "本地仓库里没有这个提交，请先选择另一个版本。",
-                )
-                .with("oid", oid.as_str()));
-            }
+            self.require_commit(&scope.dir, oid).await?;
             let link = self.store.link(project, material).await?;
             let roots = self.store.roots().await?;
             verify_in_roots(&roots, &link.key).await?;
         }
-        Ok(self.store.review(project, material, seen, decision).await?)
+        let link = self.store.review(project, material, seen, decision).await?;
+        self.updates.publish(Change::Project {
+            project_id: project.clone(),
+        });
+        Ok(link)
     }
 
     pub(super) async fn resolve_prefix(
@@ -140,7 +290,7 @@ impl App {
         dir: &Path,
         prefix: &HexPrefix,
     ) -> GitResult<Resolution> {
-        let objects = self.git.objects_with_prefix(dir, prefix).await?;
+        let objects = self.git().objects_with_prefix(dir, prefix).await?;
         Ok(Resolution::from_objects(&objects))
     }
 }

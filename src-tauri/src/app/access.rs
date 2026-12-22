@@ -6,7 +6,9 @@
 use std::path::PathBuf;
 
 use serde::Serialize;
+use ts_rs::TS;
 
+use super::updates::Change;
 use super::{App, blocking};
 use crate::adapters::fs;
 use crate::domain::catalog::{GitAccess, Project, Root};
@@ -20,7 +22,7 @@ pub(super) struct GitScope {
     pub dir: PathBuf,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct AccessOutcome {
     /// 仓库最终归属的项目。许可的目录若是另一个项目的工作树，会归入那个项目。
@@ -42,6 +44,10 @@ impl App {
             GitAccess::Denied
         };
         self.store.set_git_access(project, access).await?;
+        self.updates.publish(Change::Catalog);
+        self.updates.publish(Change::Project {
+            project_id: project.clone(),
+        });
         if !allowed {
             return Ok(AccessOutcome {
                 project_id: project.clone(),

@@ -1,0 +1,280 @@
+//! 续做书签：保存当时的位置与版本，恢复前逐项核对。
+//!
+//! 恢复只产生一份核对结果。这里不切分支、不改文件，也不启动任何任务。
+
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
+
+use super::open::file_in;
+use super::overview::{BookmarkView, bookmark_view};
+use super::updates::Change;
+use super::{App, access::verify_in_roots, project::presence_in};
+use crate::adapters::fs::Presence;
+use crate::adapters::git::CommitInfo;
+use crate::domain::catalog::{Bookmark, BookmarkedMaterial, Catalog, GitAccess, Project};
+use crate::domain::ids::{BookmarkId, MaterialId, ProjectId, WorktreeId};
+use crate::domain::marker::Marker;
+use crate::domain::material::LinkState;
+use crate::domain::oid::Oid;
+use crate::error::{AppError, AppResult};
+
+const MAX_NOTE: usize = 500;
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct BookmarkDraft {
+    /// 更新已有书签时传入它的编号。
+    pub id: Option<BookmarkId>,
+    pub project_id: ProjectId,
+    pub worktree_id: Option<WorktreeId>,
+    pub material_id: Option<MaterialId>,
+    /// 资料目录内的文件，`/` 分隔。
+    pub file: Option<String>,
+    pub note: String,
+}
+
+/// 恢复前的核对结果。每一项都同时给出保存值和现值，由用户决定怎么继续。
+#[derive(Debug, Clone, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ResumePlan {
+    pub bookmark: BookmarkView,
+    pub project: String,
+    pub directory: DirectoryCheck,
+    pub version: VersionCheck,
+    pub material: Option<MaterialCheck>,
+}
+
+#[derive(Debug, Clone, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct DirectoryCheck {
+    pub saved: String,
+    pub current: String,
+    pub presence: Presence,
+}
+
+#[derive(Debug, Clone, Serialize, TS)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum VersionCheck {
+    /// 普通目录或空仓库，保存时没有版本。
+    NotRecorded,
+    Same {
+        commit: CommitInfo,
+    },
+    Changed {
+        from: CommitInfo,
+        to: CommitInfo,
+        /// 当前版本独有的提交数。
+        ahead: u64,
+        /// 保存时的版本独有的提交数。大于零说明历史被改写或换过分支。
+        behind: u64,
+        files: usize,
+    },
+    /// 保存时的提交已不在本地仓库。
+    Lost {
+        oid: Oid,
+        current: Option<CommitInfo>,
+    },
+    /// 现在读不到仓库，无法核对。
+    Unknown {
+        oid: Oid,
+        reason: AppError,
+    },
+}
+
+#[derive(Debug, Clone, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct MaterialCheck {
+    pub saved_path: String,
+    pub current_path: String,
+    pub presence: Presence,
+    pub state: LinkState,
+    pub saved_oid: Option<Oid>,
+    pub current_oid: Option<Oid>,
+    /// 书签指定的文件是否还在。没有指定文件时为空。
+    pub file_present: Option<bool>,
+}
+
+impl App {
+    pub async fn save_bookmark(&self, draft: BookmarkDraft) -> AppResult<BookmarkView> {
+        let catalog = self.store.catalog().await?;
+        let project = catalog
+            .project(&draft.project_id)
+            .ok_or_else(|| AppError::not_found("项目"))?;
+        let note = draft.note.trim();
+        if note.chars().count() > MAX_NOTE {
+            return Err(AppError::invalid(format!("备注最多 {MAX_NOTE} 个字。")));
+        }
+        if let Some(id) = &draft.id {
+            self.store.bookmark(id).await?;
+        }
+        let (key, display_path) = directory(&catalog, project, draft.worktree_id.as_ref())
+            .ok_or_else(|| AppError::not_found("工作树"))?;
+        verify_in_roots(&catalog.roots, key).await?;
+        let material = match &draft.material_id {
+            None => None,
+            Some(id) => {
+                let link = catalog
+                    .links_of(&project.id)
+                    .find(|link| &link.material_id == id)
+                    .ok_or_else(|| AppError::not_found("资料"))?;
+                let dir = verify_in_roots(&catalog.roots, &link.key).await?;
+                if let Some(file) = &draft.file {
+                    file_in(dir, file).await?;
+                }
+                Some(BookmarkedMaterial {
+                    id: id.clone(),
+                    display_path: link.display_path.clone(),
+                    oid: link.oid.clone(),
+                    relpath: draft.file.clone(),
+                })
+            }
+        };
+        let item = Bookmark {
+            id: draft.id.unwrap_or_else(BookmarkId::new),
+            project_id: project.id.clone(),
+            head: self.current_head(project, draft.worktree_id.as_ref()).await,
+            worktree_id: draft.worktree_id,
+            cwd_display_path: display_path.to_owned(),
+            material,
+            note: note.to_owned(),
+            saved_ms: self.clock.now_ms(),
+        };
+        let view = bookmark_view(&item);
+        self.store.save_bookmark(item).await?;
+        self.updates.publish(Change::Catalog);
+        Ok(view)
+    }
+
+    /// 读不到仓库时不记录版本，也不拿缓存冒充。
+    async fn current_head(&self, project: &Project, worktree: Option<&WorktreeId>) -> Option<Oid> {
+        if project.git_access != GitAccess::Allowed || !project.markers.contains(&Marker::Git) {
+            return None;
+        }
+        let scope = self.git_scope(&project.id, worktree).await.ok()?;
+        self.git().head(&scope.dir).await.ok()?
+    }
+
+    pub async fn delete_bookmark(&self, id: &BookmarkId) -> AppResult<()> {
+        self.store.delete_bookmark(id).await?;
+        self.updates.publish(Change::Catalog);
+        Ok(())
+    }
+
+    /// 核对书签里的每一项。只读取，不改变任何东西。
+    pub async fn preview_resume(&self, id: &BookmarkId) -> AppResult<ResumePlan> {
+        let item = self.store.bookmark(id).await?;
+        let catalog = self.store.catalog().await?;
+        let project = catalog
+            .project(&item.project_id)
+            .ok_or_else(|| AppError::not_found("项目"))?;
+        let (key, current) = directory(&catalog, project, item.worktree_id.as_ref())
+            .ok_or_else(|| AppError::not_found("工作树"))?;
+        let (roots, place) = (catalog.roots.clone(), key.clone());
+        let presence =
+            super::blocking(move || Ok::<_, AppError>(presence_in(&roots, &place))).await?;
+        Ok(ResumePlan {
+            bookmark: bookmark_view(&item),
+            project: project.name.clone(),
+            directory: DirectoryCheck {
+                saved: item.cwd_display_path.clone(),
+                current: current.to_owned(),
+                presence,
+            },
+            version: self.check_version(&item).await?,
+            material: self.check_material(&catalog, &item).await?,
+        })
+    }
+
+    async fn check_version(&self, item: &Bookmark) -> AppResult<VersionCheck> {
+        let Some(saved) = item.head.clone() else {
+            return Ok(VersionCheck::NotRecorded);
+        };
+        let result = async {
+            let scope = self
+                .git_scope(&item.project_id, item.worktree_id.as_ref())
+                .await?;
+            let git = self.git();
+            let current = git.head(&scope.dir).await?;
+            let mut oids = vec![saved.clone()];
+            oids.extend(current.clone());
+            let known = git.commits(&scope.dir, &oids).await?;
+            let find = |oid: &Oid| known.iter().find(|commit| &commit.oid == oid).cloned();
+            let current = current.as_ref().and_then(find);
+            Ok::<_, AppError>(match (find(&saved), current) {
+                (Some(from), Some(to)) if from.oid == to.oid => VersionCheck::Same { commit: to },
+                (Some(from), Some(to)) => {
+                    let diff = self
+                        .diff(&item.project_id, &scope, &from.oid, &to.oid)
+                        .await?;
+                    VersionCheck::Changed {
+                        ahead: diff.ahead,
+                        behind: diff.behind,
+                        files: diff.totals.files,
+                        from,
+                        to,
+                    }
+                }
+                (_, current) => VersionCheck::Lost {
+                    oid: saved.clone(),
+                    current,
+                },
+            })
+        };
+        Ok(result
+            .await
+            .unwrap_or_else(|reason| VersionCheck::Unknown { oid: saved, reason }))
+    }
+
+    async fn check_material(
+        &self,
+        catalog: &Catalog,
+        item: &Bookmark,
+    ) -> AppResult<Option<MaterialCheck>> {
+        let Some(saved) = &item.material else {
+            return Ok(None);
+        };
+        // 外键保证书签引用的关联还在，即使它已被忽略。
+        let link = catalog
+            .links_of(&item.project_id)
+            .find(|link| link.material_id == saved.id)
+            .ok_or_else(|| AppError::not_found("资料"))?;
+        let dir = verify_in_roots(&catalog.roots, &link.key).await;
+        let (roots, key) = (catalog.roots.clone(), link.key.clone());
+        let presence =
+            super::blocking(move || Ok::<_, AppError>(presence_in(&roots, &key))).await?;
+        let file_present = match (&saved.relpath, dir) {
+            (None, _) => None,
+            (Some(file), Ok(dir)) => Some(file_in(dir, file).await.is_ok()),
+            (Some(_), Err(_)) => Some(false),
+        };
+        Ok(Some(MaterialCheck {
+            saved_path: saved.display_path.clone(),
+            current_path: link.display_path.clone(),
+            presence,
+            state: link.state,
+            saved_oid: saved.oid.clone(),
+            current_oid: link.oid.clone(),
+            file_present,
+        }))
+    }
+}
+
+/// 书签绑定的目录现在在哪里。没有指定工作树时为项目根。
+fn directory<'a>(
+    catalog: &'a Catalog,
+    project: &'a Project,
+    worktree: Option<&WorktreeId>,
+) -> Option<(&'a crate::domain::location::PathKey, &'a str)> {
+    match worktree {
+        None => Some((&project.key, &project.display_path)),
+        Some(id) => catalog
+            .worktrees
+            .iter()
+            .find(|tree| &tree.id == id && tree.project_id == project.id)
+            .map(|tree| (&tree.key, &tree.display_path[..])),
+    }
+}

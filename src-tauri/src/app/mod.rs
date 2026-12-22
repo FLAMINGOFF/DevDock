@@ -4,37 +4,61 @@
 //! 临时信息只放在内存里。
 
 mod access;
+mod bookmark;
 mod compare;
+mod folders;
 mod material;
+mod open;
+mod overview;
+mod project;
+mod relocate;
 mod repository;
+mod roots;
 mod scan;
+mod search;
+mod settings;
+mod updates;
+mod watch;
 
 use std::collections::HashMap;
-use std::path::{Component, Path};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, RwLock};
 
 pub use access::AccessOutcome;
-pub use compare::{LocalChanges, LocalFile, LocalSummary};
+pub use bookmark::{BookmarkDraft, DirectoryCheck, MaterialCheck, ResumePlan, VersionCheck};
+pub use compare::{
+    Comparison, DiffTotals, LocalChange, LocalChanges, LocalFile, LocalSummary, Revision,
+    RevisionMatches,
+};
+pub use material::MaterialDetail;
+pub use open::OpenTarget;
+pub use overview::{BookmarkView, Overview, ProjectCard, RootView};
+pub use project::{MaterialView, ProjectView, WorktreeView};
+pub use relocate::{KnownCommits, RelocationPreview};
+pub use roots::{Place, RootUsage};
 pub use scan::{
     Completeness, MissingItem, MissingKind, ScanEvent, ScanReport, ScanSink, ScannedFolder,
     ScannedProject,
 };
+pub use search::{HitKind, SearchHit, SearchResults};
+pub use settings::{GitTool, Tools, editor_not_set, git_program};
+pub use updates::{Change, Subscription, Update};
 
 use crate::adapters::clock::Clock;
-use crate::adapters::fs;
-use crate::adapters::fs::discover::{Limits, describe};
+use crate::adapters::fs::discover::Limits;
 use crate::adapters::git::GitReader;
-use crate::adapters::sqlite::{NewProject, ProjectStore};
+use crate::adapters::sqlite::ProjectStore;
 use crate::domain::catalog::{MaterialLink, Project, Root, Worktree};
 use crate::domain::ids::{ProjectId, RootId};
 use crate::error::{AppError, AppResult};
 
 pub struct App {
     store: ProjectStore,
-    git: Arc<dyn GitReader>,
+    git: RwLock<Arc<dyn GitReader>>,
     clock: Arc<dyn Clock>,
     limits: Limits,
     scans: scan::Registry,
+    updates: updates::Updates,
+    watching: watch::Watching,
     session: Mutex<Session>,
 }
 
@@ -44,57 +68,40 @@ struct Session {
     reports: HashMap<RootId, ScanReport>,
     /// Git 登记了、但位于所有工作区之外的工作树。只提示位置，不访问。
     outside: HashMap<ProjectId, Vec<String>>,
+    folders: folders::FolderIndex,
+    diffs: compare::DiffCache,
 }
 
 impl App {
     pub fn new(store: ProjectStore, git: Arc<dyn GitReader>, clock: Arc<dyn Clock>) -> Self {
         Self {
             store,
-            git,
+            git: RwLock::new(git),
             clock,
             limits: Limits::default(),
             scans: scan::Registry::default(),
+            updates: updates::Updates::default(),
+            watching: watch::Watching::default(),
             session: Mutex::default(),
         }
     }
 
+    fn git(&self) -> Arc<dyn GitReader> {
+        Arc::clone(&self.git.read().unwrap())
+    }
+
+    pub fn replace_git(&self, git: Arc<dyn GitReader>) {
+        *self.git.write().unwrap() = git;
+        self.updates.publish(Change::Catalog);
+    }
+
+    /// 订阅之后发生的变化。应先订阅，再取快照。
+    pub fn subscribe(&self) -> Subscription {
+        self.updates.subscribe()
+    }
+
     pub async fn roots(&self) -> AppResult<Vec<Root>> {
         Ok(self.store.roots().await?)
-    }
-
-    /// 登记用户在系统对话框中选定的目录。
-    pub async fn add_root(&self, dir: &Path) -> AppResult<Root> {
-        let picked = dir.to_path_buf();
-        let key = blocking(move || fs::locate(&picked)).await?;
-        let display = dir.to_string_lossy();
-        Ok(self.store.add_root(&key, &display).await?)
-    }
-
-    /// 手工登记工作区内的一个普通目录。已移除的项目会重新出现在列表里。
-    pub async fn register_folder(&self, root: &RootId, rel: &str) -> AppResult<Project> {
-        let root = self.store.root(root).await?;
-        let plain = Path::new(rel)
-            .components()
-            .all(|part| matches!(part, Component::Normal(_)));
-        if rel.is_empty() || !plain {
-            return Err(AppError::invalid("请选择工作区内的目录。"));
-        }
-        let (base, limits) = (root.key.clone(), self.limits.clone());
-        let key = rel
-            .split('/')
-            .fold(root.key.clone(), |key, name| key.child(name));
-        let target = key.clone();
-        let markers = blocking(move || {
-            fs::verify(&base, &target)?;
-            Ok::<_, AppError>(describe(&target, &limits)?)
-        })
-        .await?;
-        let project = NewProject {
-            display_path: repository::display_under(&root, &key),
-            key,
-            markers,
-        };
-        Ok(self.store.register_project(&root.id, project).await?)
     }
 
     pub async fn projects(&self) -> AppResult<Vec<Project>> {

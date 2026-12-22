@@ -3,13 +3,14 @@
 //! 目录名只是弱证据。这里只产生候选，确认永远来自用户。
 
 use serde::{Deserialize, Serialize};
+use ts_rs::TS;
 
 use super::oid::{HexPrefix, ObjectKind, Oid};
 
 /// 目录名里常见的短号长度从 7 位起。更短的片段误报太多，不当作线索。
 const MIN_HINT_LEN: usize = 7;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
 #[serde(rename_all = "lowercase")]
 pub enum LinkState {
     Candidate,
@@ -157,8 +158,30 @@ fn round_in_label(label: &str) -> Option<u32> {
     number.parse().ok()
 }
 
+/// 从资料目录的文件名里找一个适合当标题的报告。只有明确写着「报告」的文件，或者唯一的一份
+/// 文档才算，其余情况由界面显示目录名。
+pub fn report_title<'a>(files: impl Iterator<Item = &'a str>) -> Option<String> {
+    let documents: Vec<&str> = files
+        .filter_map(|name| {
+            let (stem, extension) = name.rsplit_once('.')?;
+            matches!(
+                extension.to_ascii_lowercase().as_str(),
+                "md" | "markdown" | "docx" | "doc" | "pdf" | "html" | "htm"
+            )
+            .then_some(stem)
+        })
+        .collect();
+    let named = documents
+        .iter()
+        .find(|stem| stem.contains("报告") || stem.to_lowercase().contains("report"));
+    match (named, documents.as_slice()) {
+        (Some(stem), _) | (None, [stem]) => Some((*stem).to_owned()),
+        _ => None,
+    }
+}
+
 /// 在一个仓库里解析短号的结果。
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum Resolution {
     /// 本地唯一，且对象类型是提交。
@@ -195,6 +218,15 @@ impl Resolution {
         match self {
             Self::Commit { oid } => Some(oid),
             _ => None,
+        }
+    }
+
+    /// 可供用户选择的提交。唯一解析时就是它本身。
+    pub fn candidates(&self) -> Vec<Oid> {
+        match self {
+            Self::Commit { oid } => vec![oid.clone()],
+            Self::Ambiguous { commits, .. } => commits.clone(),
+            _ => Vec::new(),
         }
     }
 }
@@ -321,6 +353,19 @@ mod tests {
                 objects: 2
             }
         );
+    }
+
+    #[test]
+    fn titles_come_from_an_obvious_report_only() {
+        let title = |names: &[&str]| report_title(names.iter().copied());
+        assert_eq!(
+            title(&["results.txt", "验收步骤.md", "第六轮验收报告.md"]).as_deref(),
+            Some("第六轮验收报告")
+        );
+        assert_eq!(title(&["Report-v2.PDF"]).as_deref(), Some("Report-v2"));
+        assert_eq!(title(&["说明.md", "a.zip"]).as_deref(), Some("说明"));
+        assert_eq!(title(&["a.md", "b.md"]), None);
+        assert_eq!(title(&["results.txt"]), None);
     }
 
     #[test]

@@ -6,9 +6,9 @@
 mod support;
 
 use devdock_core::adapters::git::ChangeKind;
-use devdock_core::adapters::sqlite::{LinkSeen, ReviewDecision};
+use devdock_core::adapters::sqlite::ReviewDecision;
 use devdock_core::domain::material::LinkState;
-use support::{Bench, absent_prefix, material, scan, scan_allowing, short};
+use support::{Bench, absent_prefix, compare, material, scan, scan_allowing, seen, short};
 
 #[tokio::test]
 async fn choices_stay_independent_across_rescans_restarts_and_worktrees() {
@@ -52,10 +52,6 @@ async fn choices_stay_independent_across_rescans_restarts_and_worktrees() {
     assert!(lost.ends_with(&lost_link.hint), "保留原短号");
 
     // 确认第六轮，忽略第五轮。
-    let seen = |link: &devdock_core::domain::catalog::MaterialLink| LinkSeen {
-        state: link.state,
-        oid: link.oid.clone(),
-    };
     app.review_material(
         &project.id,
         &sixth_link.material_id,
@@ -107,12 +103,8 @@ async fn choices_stay_independent_across_rescans_restarts_and_worktrees() {
     );
 
     let (a, b) = (main.head.as_ref().unwrap(), other.head.as_ref().unwrap());
-    assert!(
-        app.compare_commits(&project.id, a, b)
-            .await
-            .unwrap()
-            .is_empty()
-    );
+    let committed = compare(&app, &project.id, a, b).await.unwrap();
+    assert_eq!(committed.totals.files, 0);
 
     let clean = app.local_changes(&project.id, &main.id).await.unwrap();
     assert_eq!(clean.summary.files, 0);

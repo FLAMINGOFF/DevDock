@@ -69,10 +69,6 @@ impl GitCli {
         }
     }
 
-    pub fn program(&self) -> Option<&Path> {
-        self.program.as_deref()
-    }
-
     async fn query<S: AsRef<OsStr>>(&self, dir: &Path, args: &[S]) -> GitResult<Vec<u8>> {
         self.query_with_input(dir, args, None).await
     }
@@ -251,6 +247,10 @@ fn find_git() -> Option<PathBuf> {
 
 #[async_trait]
 impl GitReader for GitCli {
+    fn program(&self) -> Option<&Path> {
+        self.program.as_deref()
+    }
+
     async fn version(&self) -> GitResult<GitVersion> {
         let found = *self
             .version
@@ -325,6 +325,20 @@ impl GitReader for GitCli {
             )
             .await?;
         parse::status(&output)
+    }
+
+    async fn head(&self, dir: &Path) -> GitResult<Option<Oid>> {
+        // 空仓库的 HEAD 无法解析，此时没有输出，也不算失败。
+        let output = self
+            .query(dir, &["rev-parse", "--revs-only", "HEAD"])
+            .await?;
+        let text = String::from_utf8_lossy(&output);
+        match text.trim() {
+            "" => Ok(None),
+            oid => Oid::parse(oid)
+                .map(Some)
+                .ok_or(GitError::Unexpected("当前提交")),
+        }
     }
 
     async fn objects_with_prefix(

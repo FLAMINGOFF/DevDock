@@ -1,11 +1,14 @@
 //! 文件系统访问：位置键、边界复核和有界枚举。
 
 pub mod discover;
+pub mod listing;
+pub mod watch;
 
 use std::io;
 use std::path::{Path, PathBuf};
 
 use serde::Serialize;
+use ts_rs::TS;
 
 use crate::domain::location::PathKey;
 use crate::error::{AppError, ErrorCode};
@@ -83,7 +86,7 @@ pub fn same_place(stored: &PathKey, actual: &PathKey) -> bool {
         || (cfg!(any(windows, target_os = "macos")) && stored.differs_only_by_case(actual))
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub enum Presence {
     Present,

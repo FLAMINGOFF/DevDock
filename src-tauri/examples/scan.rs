@@ -12,7 +12,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use devdock_core::adapters::clock::SystemClock;
-use devdock_core::adapters::git::GitCli;
+use devdock_core::adapters::git::{GitCli, GitReader};
 use devdock_core::adapters::sqlite::ProjectStore;
 use devdock_core::domain::catalog::GitAccess;
 use devdock_core::domain::marker::Marker;

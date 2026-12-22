@@ -1,0 +1,207 @@
+//! 目录移动后，把原有记录改绑到用户确认过的新位置。编号不变，书签和历史因此保留。
+
+use rusqlite::{OptionalExtension, Transaction, params};
+
+use super::catalog::{absorb_card, project, require_one, worktrees};
+use super::{ProjectStore, StoreError, StoreResult};
+use crate::domain::ids::{MaterialId, ProjectId, RootId, WorktreeId};
+use crate::domain::location::PathKey;
+
+#[derive(Debug, Clone)]
+pub struct Relocation {
+    pub root_id: RootId,
+    pub key: PathKey,
+    pub display_path: String,
+    /// 新位置的公共 Git 目录。普通目录没有。
+    pub common_dir: Option<PathKey>,
+    /// 随项目一起移动的资料目录。
+    pub materials: Vec<(MaterialId, RootId, PathKey, String)>,
+}
+
+impl ProjectStore {
+    pub async fn relocate_project(&self, id: &ProjectId, to: Relocation) -> StoreResult<()> {
+        let id = id.clone();
+        self.write(move |tx| {
+            // 相关的表互相引用，逐表更新时允许暂时不一致，提交时再检查。
+            tx.pragma_update(None, "defer_foreign_keys", true)?;
+            relocate_project(tx, &id, &to)?;
+            for (material, root, key, display_path) in &to.materials {
+                relocate_material(tx, material, root, key, display_path)?;
+            }
+            Ok(())
+        })
+        .await
+    }
+
+    pub async fn relocate_material(
+        &self,
+        id: &MaterialId,
+        root: &RootId,
+        key: &PathKey,
+        display_path: &str,
+    ) -> StoreResult<()> {
+        let (id, root, key, display_path) = (
+            id.clone(),
+            root.clone(),
+            key.clone(),
+            display_path.to_owned(),
+        );
+        self.write(move |tx| {
+            tx.pragma_update(None, "defer_foreign_keys", true)?;
+            relocate_material(tx, &id, &root, &key, &display_path)
+        })
+        .await
+    }
+}
+
+fn relocate_project(tx: &Transaction<'_>, id: &ProjectId, to: &Relocation) -> StoreResult<()> {
+    let current = project(tx, id)?;
+    let main = worktrees(tx, id)?
+        .into_iter()
+        .find(|tree| tree.key == current.key)
+        .map(|tree| tree.id);
+    let owner: Option<String> = tx
+        .query_row(
+            "SELECT w.project_id FROM worktrees w JOIN projects p ON p.id = w.project_id
+             WHERE w.path_key = ?1 AND p.path_key <> ?1",
+            [to.key.as_str()],
+            |row| row.get(0),
+        )
+        .optional()?;
+    if owner.is_some() {
+        return Err(StoreError::Conflict("新位置已经是另一个工作树。"));
+    }
+    // 扫描可能已经为新位置建了一条记录，先把它并进来，再改绑。
+    let other: Option<String> = tx
+        .query_row(
+            "SELECT id FROM projects WHERE path_key = ?1 AND id <> ?2",
+            [to.key.as_str(), id.as_str()],
+            |row| row.get(0),
+        )
+        .optional()?;
+    if let Some(other) = other.map(ProjectId::from) {
+        absorb(tx, &other, id, main.as_ref(), &to.key)?;
+    }
+    tx.execute(
+        "UPDATE projects SET root_id = ?2, path_key = ?3, display_path = ?4 WHERE id = ?1",
+        params![
+            id.as_str(),
+            to.root_id.as_str(),
+            to.key.as_str(),
+            to.display_path
+        ],
+    )?;
+    if let Some(common_dir) = &to.common_dir {
+        tx.execute(
+            "UPDATE repositories SET common_dir_key = ?2 WHERE project_id = ?1",
+            [id.as_str(), common_dir.as_str()],
+        )?;
+    }
+    if let Some(main) = main {
+        tx.execute(
+            "UPDATE worktrees SET path_key = ?2, display_path = ?3 WHERE id = ?1",
+            params![main.as_str(), to.key.as_str(), to.display_path],
+        )?;
+    }
+    Ok(())
+}
+
+/// 把 `other` 的全部用户数据并入 `into`。`main` 是 `into` 的主工作树。
+fn absorb(
+    tx: &Transaction<'_>,
+    other: &ProjectId,
+    into: &ProjectId,
+    main: Option<&WorktreeId>,
+    key: &PathKey,
+) -> StoreResult<()> {
+    let (from, to) = (other.as_str(), into.as_str());
+    let has_repository: bool = tx.query_row(
+        "SELECT EXISTS (SELECT 1 FROM repositories WHERE project_id = ?1)",
+        [to],
+        |row| row.get(0),
+    )?;
+    for tree in worktrees(tx, other)? {
+        match main {
+            // 两边登记的是同一个主工作树，保留原来的编号。
+            Some(main) if &tree.key == key => {
+                for table in ["tasks", "runs", "bookmarks"] {
+                    tx.execute(
+                        &format!("UPDATE {table} SET worktree_id = ?2 WHERE worktree_id = ?1"),
+                        [tree.id.as_str(), main.as_str()],
+                    )?;
+                }
+                tx.execute("DELETE FROM worktrees WHERE id = ?1", [tree.id.as_str()])?;
+            }
+            _ => {
+                tx.execute(
+                    "UPDATE worktrees SET project_id = ?2 WHERE id = ?1",
+                    [tree.id.as_str(), to],
+                )?;
+            }
+        }
+    }
+    if has_repository {
+        tx.execute("DELETE FROM repositories WHERE project_id = ?1", [from])?;
+    } else {
+        tx.execute(
+            "UPDATE repositories SET project_id = ?2 WHERE project_id = ?1",
+            [from, to],
+        )?;
+        tx.execute(
+            "UPDATE projects SET git_access = (SELECT git_access FROM projects WHERE id = ?1)
+             WHERE id = ?2",
+            [from, to],
+        )?;
+    }
+    // 同一份资料在两边都有关联时，以用户做过决定的为准。
+    tx.execute(
+        "DELETE FROM material_links WHERE project_id = ?1 AND material_id IN
+           (SELECT material_id FROM material_links WHERE project_id = ?2 AND state <> 'candidate')",
+        [from, to],
+    )?;
+    tx.execute(
+        "DELETE FROM material_links WHERE project_id = ?2 AND material_id IN
+           (SELECT material_id FROM material_links WHERE project_id = ?1)",
+        [from, to],
+    )?;
+    tx.execute(
+        "UPDATE material_links SET project_id = ?2 WHERE project_id = ?1",
+        [from, to],
+    )?;
+    absorb_card(tx, other, into, main)
+}
+
+fn relocate_material(
+    tx: &Transaction<'_>,
+    id: &MaterialId,
+    root: &RootId,
+    key: &PathKey,
+    display_path: &str,
+) -> StoreResult<()> {
+    let other: Option<String> = tx
+        .query_row(
+            "SELECT id FROM materials WHERE path_key = ?1 AND id <> ?2",
+            [key.as_str(), id.as_str()],
+            |row| row.get(0),
+        )
+        .optional()?;
+    if let Some(other) = other {
+        let ids = [other.as_str(), id.as_str()];
+        for statement in [
+            "DELETE FROM material_links WHERE material_id = ?1 AND state = 'candidate'
+               AND project_id IN (SELECT project_id FROM material_links WHERE material_id = ?2)",
+            "DELETE FROM material_links WHERE material_id = ?2
+               AND project_id IN (SELECT project_id FROM material_links WHERE material_id = ?1)",
+            "UPDATE material_links SET material_id = ?2 WHERE material_id = ?1",
+            "UPDATE bookmarks SET material_id = ?2 WHERE material_id = ?1",
+        ] {
+            tx.execute(statement, ids)?;
+        }
+        tx.execute("DELETE FROM materials WHERE id = ?1", [other.as_str()])?;
+    }
+    let changed = tx.execute(
+        "UPDATE materials SET root_id = ?2, path_key = ?3, display_path = ?4 WHERE id = ?1",
+        params![id.as_str(), root.as_str(), key.as_str(), display_path],
+    )?;
+    require_one(changed, "资料")
+}

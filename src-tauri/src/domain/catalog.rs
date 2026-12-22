@@ -1,8 +1,9 @@
-//! 已登记对象：扫描根、项目、工作树和资料关联。
+//! 已登记对象：扫描根、项目、工作树、资料关联和书签。
 
 use serde::{Deserialize, Serialize};
+use ts_rs::TS;
 
-use super::ids::{MaterialId, ProjectId, RootId, WorktreeId};
+use super::ids::{BookmarkId, MaterialId, ProjectId, RootId, WorktreeId};
 use super::location::PathKey;
 use super::marker::Marker;
 use super::material::LinkState;
@@ -18,7 +19,7 @@ pub struct Root {
 }
 
 /// 是否允许运行只读 Git 查询。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "lowercase")]
 pub enum GitAccess {
     Ask,
@@ -80,8 +81,62 @@ pub struct MaterialLink {
     pub root_id: RootId,
     pub key: PathKey,
     pub display_path: String,
-    /// 目录名中的原始提示，不随解析结果改变。
+    /// 目录名中的原始提示，不随解析结果改变。手工添加的资料没有提示，为空串。
     pub hint: String,
     pub oid: Option<Oid>,
     pub state: LinkState,
+}
+
+/// 续做书签。保存的是当时的位置与版本，不随后来的变化更新。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Bookmark {
+    pub id: BookmarkId,
+    pub project_id: ProjectId,
+    /// 为空代表项目根目录。
+    pub worktree_id: Option<WorktreeId>,
+    pub cwd_display_path: String,
+    pub material: Option<BookmarkedMaterial>,
+    pub head: Option<Oid>,
+    pub note: String,
+    pub saved_ms: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BookmarkedMaterial {
+    pub id: MaterialId,
+    pub display_path: String,
+    pub oid: Option<Oid>,
+    /// 资料目录内的文件，`/` 分隔。
+    pub relpath: Option<String>,
+}
+
+/// 某一时刻的全部登记内容，各部分来自同一个事务。
+#[derive(Debug, Clone, Default)]
+pub struct Catalog {
+    pub roots: Vec<Root>,
+    pub projects: Vec<Project>,
+    pub worktrees: Vec<Worktree>,
+    pub links: Vec<MaterialLink>,
+    /// 最近保存的在前。
+    pub bookmarks: Vec<Bookmark>,
+}
+
+impl Catalog {
+    pub fn root(&self, id: &RootId) -> Option<&Root> {
+        self.roots.iter().find(|root| &root.id == id)
+    }
+
+    pub fn project(&self, id: &ProjectId) -> Option<&Project> {
+        self.projects.iter().find(|project| &project.id == id)
+    }
+
+    pub fn worktrees_of<'a>(&'a self, id: &'a ProjectId) -> impl Iterator<Item = &'a Worktree> {
+        self.worktrees
+            .iter()
+            .filter(move |item| &item.project_id == id)
+    }
+
+    pub fn links_of<'a>(&'a self, id: &'a ProjectId) -> impl Iterator<Item = &'a MaterialLink> {
+        self.links.iter().filter(move |item| &item.project_id == id)
+    }
 }

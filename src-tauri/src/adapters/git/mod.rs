@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 
 use async_trait::async_trait;
 use serde::Serialize;
+use ts_rs::TS;
 
 pub use cli::GitCli;
 
@@ -60,7 +61,7 @@ impl From<GitError> for AppError {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct GitVersion {
     pub major: u32,
     pub minor: u32,
@@ -94,16 +95,14 @@ pub struct ListedWorktree {
     pub prunable: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct WorktreeStatus {
     pub head: Option<Oid>,
     pub branch: Option<String>,
     pub files: Vec<StatusEntry>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StatusEntry {
     /// 相对工作树根，`/` 分隔。未跟踪目录以 `/` 结尾。
     pub path: String,
@@ -114,7 +113,7 @@ pub struct StatusEntry {
     pub conflicted: bool,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub enum ChangeKind {
     Modified,
@@ -125,7 +124,7 @@ pub enum ChangeKind {
     Copied,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct FileChange {
     pub path: String,
@@ -134,13 +133,13 @@ pub struct FileChange {
     pub lines: Option<LineCount>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
 pub struct LineCount {
     pub added: u64,
     pub deleted: u64,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct CommitInfo {
     pub oid: Oid,
@@ -161,6 +160,9 @@ pub enum LocalSide {
 
 #[async_trait]
 pub trait GitReader: Send + Sync {
+    /// 正在使用的程序。没有安装 Git 时为空。
+    fn program(&self) -> Option<&Path>;
+
     async fn version(&self) -> GitResult<GitVersion>;
 
     async fn identify(&self, dir: &Path) -> GitResult<RepoIdentity>;
@@ -168,6 +170,9 @@ pub trait GitReader: Send + Sync {
     async fn worktrees(&self, dir: &Path) -> GitResult<Vec<ListedWorktree>>;
 
     async fn status(&self, dir: &Path) -> GitResult<WorktreeStatus>;
+
+    /// 当前检出的提交。空仓库返回空。
+    async fn head(&self, dir: &Path) -> GitResult<Option<Oid>>;
 
     /// 列出以该前缀开头的全部本地对象，用于判断是否唯一。
     async fn objects_with_prefix(

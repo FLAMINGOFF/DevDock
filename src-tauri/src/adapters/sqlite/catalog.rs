@@ -1,10 +1,12 @@
 //! 扫描根、项目、仓库与工作树。
 
 use rusqlite::{OptionalExtension, Row, Transaction, params};
+use serde::Deserialize;
+use ts_rs::TS;
 
-use super::{ProjectStore, ScanWriter, StoreError, StoreResult};
-use crate::domain::catalog::{GitAccess, Project, Root, Worktree};
-use crate::domain::ids::{ProjectId, RepositoryId, RootId, WorktreeId};
+use super::{ProjectStore, ScanWriter, StoreError, StoreResult, bookmarks, materials};
+use crate::domain::catalog::{Catalog, GitAccess, Project, Root, Worktree};
+use crate::domain::ids::{MaterialId, ProjectId, RepositoryId, RootId, WorktreeId};
 use crate::domain::location::PathKey;
 use crate::domain::marker::Marker;
 use crate::domain::oid::Oid;
@@ -43,17 +45,40 @@ pub struct RepositoryOutcome {
     pub merged: Vec<ProjectId>,
 }
 
+/// 用户对项目卡片的修改。为空的项保持不变。
+#[derive(Debug, Clone, Default, Deserialize, TS)]
+#[serde(default)]
+#[ts(optional_fields)]
+pub struct ProjectEdit {
+    pub name: Option<String>,
+    pub pinned: Option<bool>,
+    pub hidden: Option<bool>,
+}
+
+/// 移除工作区时，仍位于其他工作区内的内容改挂到那个工作区。
+#[derive(Debug, Clone, Default)]
+pub struct Rehome {
+    pub projects: Vec<(ProjectId, RootId)>,
+    pub materials: Vec<(MaterialId, RootId)>,
+}
+
 impl ProjectStore {
-    pub async fn roots(&self) -> StoreResult<Vec<Root>> {
+    /// 一次读出全部登记内容。
+    pub async fn catalog(&self) -> StoreResult<Catalog> {
         self.read(|tx| {
-            collect(
-                tx,
-                "SELECT id, path_key, display_path, scanned_ms FROM roots ORDER BY display_path",
-                [],
-                root_from_row,
-            )
+            Ok(Catalog {
+                roots: roots(tx)?,
+                projects: projects(tx)?,
+                worktrees: all_worktrees(tx)?,
+                links: materials::all(tx)?,
+                bookmarks: bookmarks::all(tx)?,
+            })
         })
         .await
+    }
+
+    pub async fn roots(&self) -> StoreResult<Vec<Root>> {
+        self.read(roots).await
     }
 
     pub async fn root(&self, id: &RootId) -> StoreResult<Root> {
@@ -88,20 +113,14 @@ impl ProjectStore {
         .await
     }
 
+    /// 从列表移除一个工作区及其全部记录。磁盘上的文件不受影响。
+    pub async fn remove_root(&self, id: &RootId, rehome: Rehome) -> StoreResult<()> {
+        let id = id.clone();
+        self.write(move |tx| remove_root(tx, &id, &rehome)).await
+    }
+
     pub async fn projects(&self) -> StoreResult<Vec<Project>> {
-        self.read(|tx| {
-            // 固定的在前，其余按用户主动打开的时间排序。扫描时间不参与排序。
-            collect(
-                tx,
-                &format!(
-                    "{SELECT_PROJECT} ORDER BY pinned DESC, last_opened_ms IS NULL,
-                     last_opened_ms DESC, name COLLATE NOCASE, id"
-                ),
-                [],
-                project_from_row,
-            )
-        })
-        .await
+        self.read(projects).await
     }
 
     pub async fn project(&self, id: &ProjectId) -> StoreResult<Project> {
@@ -121,6 +140,32 @@ impl ProjectStore {
                 [found.id.as_str()],
             )?;
             project(tx, &found.id)
+        })
+        .await
+    }
+
+    pub async fn edit_project(&self, id: &ProjectId, edit: ProjectEdit) -> StoreResult<()> {
+        let id = id.clone();
+        self.write(move |tx| {
+            let changed = tx.execute(
+                "UPDATE projects SET name = coalesce(?2, name), pinned = coalesce(?3, pinned),
+                   hidden = coalesce(?4, hidden) WHERE id = ?1",
+                params![id.as_str(), edit.name, edit.pinned, edit.hidden],
+            )?;
+            require_one(changed, "项目")
+        })
+        .await
+    }
+
+    /// 记录用户主动打开项目的时间。
+    pub async fn touch_project(&self, id: &ProjectId, at_ms: i64) -> StoreResult<()> {
+        let id = id.clone();
+        self.write(move |tx| {
+            let changed = tx.execute(
+                "UPDATE projects SET last_opened_ms = ?2 WHERE id = ?1",
+                params![id.as_str(), at_ms],
+            )?;
+            require_one(changed, "项目")
         })
         .await
     }
@@ -247,6 +292,83 @@ const SELECT_PROJECT: &str = "SELECT id, root_id, path_key, display_path, name, 
 const SELECT_WORKTREE: &str = "SELECT id, project_id, path_key, display_path, branch,
     head_oid, checked_ms FROM worktrees";
 
+fn roots(tx: &Transaction<'_>) -> StoreResult<Vec<Root>> {
+    collect(
+        tx,
+        "SELECT id, path_key, display_path, scanned_ms FROM roots ORDER BY display_path",
+        [],
+        root_from_row,
+    )
+}
+
+/// 固定的在前，其余按用户主动打开的时间排序。扫描时间不参与排序。
+fn projects(tx: &Transaction<'_>) -> StoreResult<Vec<Project>> {
+    collect(
+        tx,
+        &format!(
+            "{SELECT_PROJECT} ORDER BY pinned DESC, last_opened_ms IS NULL,
+             last_opened_ms DESC, name COLLATE NOCASE, id"
+        ),
+        [],
+        project_from_row,
+    )
+}
+
+fn all_worktrees(tx: &Transaction<'_>) -> StoreResult<Vec<Worktree>> {
+    collect(
+        tx,
+        "SELECT w.id, w.project_id, w.path_key, w.display_path, w.branch, w.head_oid,
+           w.checked_ms FROM worktrees w JOIN projects p ON p.id = w.project_id
+         ORDER BY w.path_key <> p.path_key, w.path_key",
+        [],
+        worktree_from_row,
+    )
+}
+
+fn remove_root(tx: &Transaction<'_>, id: &RootId, rehome: &Rehome) -> StoreResult<()> {
+    for (project, root) in &rehome.projects {
+        tx.execute(
+            "UPDATE projects SET root_id = ?2 WHERE id = ?1",
+            [project.as_str(), root.as_str()],
+        )?;
+    }
+    for (material, root) in &rehome.materials {
+        tx.execute(
+            "UPDATE materials SET root_id = ?2 WHERE id = ?1",
+            [material.as_str(), root.as_str()],
+        )?;
+    }
+    let id = id.as_str();
+    let projects = "SELECT id FROM projects WHERE root_id = ?1";
+    let materials = "SELECT id FROM materials WHERE root_id = ?1";
+    for statement in [
+        format!("DELETE FROM runs WHERE project_id IN ({projects})"),
+        format!("DELETE FROM bookmarks WHERE project_id IN ({projects})"),
+        format!("DELETE FROM tasks WHERE project_id IN ({projects})"),
+        // 其他工作区的项目可能引用了这里的资料，书签其余部分保留。
+        format!(
+            "UPDATE bookmarks SET material_id = NULL, material_display_path = NULL,
+               material_oid = NULL, material_relpath = NULL WHERE material_id IN ({materials})"
+        ),
+        format!(
+            "DELETE FROM material_links
+             WHERE project_id IN ({projects}) OR material_id IN ({materials})"
+        ),
+        "DELETE FROM materials WHERE root_id = ?1
+           OR id NOT IN (SELECT material_id FROM material_links)"
+            .to_owned(),
+        format!("DELETE FROM worktrees WHERE project_id IN ({projects})"),
+        format!("DELETE FROM repositories WHERE project_id IN ({projects})"),
+        "DELETE FROM projects WHERE root_id = ?1".to_owned(),
+    ] {
+        tx.execute(&statement, [id])?;
+    }
+    require_one(
+        tx.execute("DELETE FROM roots WHERE id = ?1", [id])?,
+        "工作区",
+    )
+}
+
 fn upsert_project(
     tx: &Transaction<'_>,
     root: &RootId,
@@ -347,7 +469,7 @@ fn apply_repository(
             )
             .optional()?;
         if let Some(other) = other.map(ProjectId::from) {
-            merge_project(tx, &other, &owner, &id)?;
+            absorb_card(tx, &other, &owner, Some(&id))?;
             merged.push(other);
         }
     }
@@ -430,22 +552,24 @@ fn prune_worktrees(
     Ok(())
 }
 
-/// 把 `from` 的任务、运行记录和书签改挂到 `into` 的指定工作树，再删除空壳项目。
-fn merge_project(
+/// 把 `from` 的任务、运行记录和书签改挂到 `into`，再删除空壳项目。原先绑定项目根的记录改为
+/// 绑定 `worktree`。
+pub(super) fn absorb_card(
     tx: &Transaction<'_>,
     from: &ProjectId,
     into: &ProjectId,
-    worktree: &WorktreeId,
+    worktree: Option<&WorktreeId>,
 ) -> StoreResult<()> {
     // 三张表互相以 (project_id, id) 引用，逐表更新时允许暂时不一致，提交时再检查。
     tx.pragma_update(None, "defer_foreign_keys", true)?;
+    let worktree = worktree.map(WorktreeId::as_str);
     for table in ["tasks", "runs", "bookmarks"] {
         tx.execute(
             &format!(
                 "UPDATE {table} SET project_id = ?2, worktree_id = coalesce(worktree_id, ?3)
                  WHERE project_id = ?1"
             ),
-            [from.as_str(), into.as_str(), worktree.as_str()],
+            params![from.as_str(), into.as_str(), worktree],
         )?;
     }
     tx.execute(
@@ -460,7 +584,7 @@ fn merge_project(
     Ok(())
 }
 
-fn project(tx: &Transaction<'_>, id: &ProjectId) -> StoreResult<Project> {
+pub(super) fn project(tx: &Transaction<'_>, id: &ProjectId) -> StoreResult<Project> {
     tx.query_row(
         &format!("{SELECT_PROJECT} WHERE id = ?1"),
         [id.as_str()],
@@ -470,7 +594,7 @@ fn project(tx: &Transaction<'_>, id: &ProjectId) -> StoreResult<Project> {
     .ok_or(StoreError::NotFound("项目"))
 }
 
-fn worktrees(tx: &Transaction<'_>, project: &ProjectId) -> StoreResult<Vec<Worktree>> {
+pub(super) fn worktrees(tx: &Transaction<'_>, project: &ProjectId) -> StoreResult<Vec<Worktree>> {
     // 与项目目录相同的主工作树排在最前。
     collect(
         tx,

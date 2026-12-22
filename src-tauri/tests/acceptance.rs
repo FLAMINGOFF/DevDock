@@ -7,22 +7,15 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
 use devdock_core::adapters::fs::discover::SkipReason;
-use devdock_core::adapters::git::GitCli;
+use devdock_core::adapters::git::{GitCli, GitReader};
 use devdock_core::adapters::sqlite::{LinkSeen, ReviewDecision};
 use devdock_core::app::{Completeness, MissingKind, ScanEvent};
-use devdock_core::domain::catalog::{GitAccess, MaterialLink};
+use devdock_core::domain::catalog::GitAccess;
 use devdock_core::domain::marker::Marker;
 use devdock_core::domain::material::LinkState;
 use devdock_core::domain::oid::Oid;
 use devdock_core::{ErrorCode, sample};
 use support::*;
-
-fn seen(link: &MaterialLink) -> LinkSeen {
-    LinkSeen {
-        state: link.state,
-        oid: link.oid.clone(),
-    }
-}
 
 /// 在目录之间建立链接。Windows 上用无需管理员权限的目录联接。
 fn link_dir(target: &Path, link: &Path) {
@@ -97,12 +90,9 @@ async fn g1_seven_folder_sample_is_grouped_as_designed() {
     let mut totals = Vec::new();
     for link in links.iter().filter(|link| link.oid.is_some()) {
         let oid = link.oid.as_ref().unwrap();
-        let changes = app.compare_commits(&project.id, oid, &head).await.unwrap();
-        let lines = changes.iter().filter_map(|change| change.lines);
-        let (added, deleted) = lines.fold((0, 0), |sum, count| {
-            (sum.0 + count.added, sum.1 + count.deleted)
-        });
-        totals.push((changes.len(), added, deleted));
+        let found = compare(&app, &project.id, oid, &head).await.unwrap().totals;
+        assert_eq!(found.binary, 0);
+        totals.push((found.files, found.added, found.deleted));
     }
     totals.sort_unstable();
     assert_eq!(
@@ -341,7 +331,7 @@ async fn g4_nothing_runs_before_permission() {
     let project = project_at(&app, "App").await;
     assert_eq!(project.git_access, GitAccess::Ask);
     assert_eq!(
-        app.compare_commits(&project.id, &head, &head)
+        compare(&app, &project.id, &head, &head)
             .await
             .unwrap_err()
             .code,

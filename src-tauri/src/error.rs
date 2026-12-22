@@ -4,10 +4,11 @@ use std::collections::BTreeMap;
 
 use serde::Serialize;
 use serde_json::Value;
+use ts_rs::TS;
 
 pub type AppResult<T> = Result<T, AppError>;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, TS)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
 pub enum ErrorCode {
     /// 操作系统拒绝访问。
@@ -42,11 +43,15 @@ pub enum ErrorCode {
     NotFound,
     InvalidInput,
     Cancelled,
+    /// 还没有选定编辑器。
+    EditorNotSet,
+    /// 系统无法监听该目录，只能手动刷新。
+    WatchFailed,
     StoreFailed,
     Internal,
 }
 
-#[derive(Debug, Clone, thiserror::Error, Serialize)]
+#[derive(Debug, Clone, thiserror::Error, Serialize, TS)]
 #[error("{message}")]
 #[serde(rename_all = "camelCase")]
 pub struct AppError {
@@ -54,7 +59,7 @@ pub struct AppError {
     pub message: String,
     /// 不改变输入、直接重试是否可能成功。
     pub retryable: bool,
-    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    #[ts(type = "Record<string, unknown>")]
     pub context: BTreeMap<String, Value>,
 }
 

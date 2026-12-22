@@ -1,11 +1,14 @@
 //! 内部编号。由应用生成，与目录位置无关，所以目录移动后身份不变。
 
 use serde::{Deserialize, Serialize};
+use ts_rs::TS;
 
 macro_rules! id {
     ($($(#[$doc:meta])* $name:ident),+ $(,)?) => {$(
         $(#[$doc])*
-        #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+        #[derive(
+            Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize, TS,
+        )]
         #[serde(transparent)]
         pub struct $name(String);
 
@@ -41,4 +44,5 @@ id! {
     RepositoryId,
     WorktreeId,
     MaterialId,
+    BookmarkId,
 }

@@ -1,10 +1,12 @@
 //! Git 对象编号。短号只用于输入和显示，入库的一律是完整编号。
 
 use serde::{Deserialize, Serialize};
+use ts_rs::TS;
 
 /// 完整对象编号，40 位（SHA-1）或 64 位（SHA-256）小写十六进制。
-#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize, TS)]
 #[serde(try_from = "String", into = "String")]
+#[ts(type = "string")]
 pub struct Oid(String);
 
 impl Oid {
@@ -20,6 +22,11 @@ impl Oid {
 
     pub fn as_str(&self) -> &str {
         &self.0
+    }
+
+    /// 只用于没有 Git 可问时的显示。能查询时以 Git 给出的唯一缩写为准。
+    pub fn short(&self) -> &str {
+        &self.0[..7]
     }
 }
 

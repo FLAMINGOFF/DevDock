@@ -9,9 +9,11 @@ use std::sync::{Arc, Mutex};
 use futures_util::{StreamExt, stream};
 use serde::Serialize;
 use tokio_util::sync::CancellationToken;
+use ts_rs::TS;
 
 use super::access::containing;
 use super::repository::display_under;
+use super::updates::Change;
 use super::{App, blocking};
 use crate::adapters::fs::discover::{Discovery, FoundProject, GitMarker, Issue, Skipped, discover};
 use crate::adapters::fs::{self, Presence};
@@ -25,7 +27,7 @@ use crate::error::{AppError, AppResult};
 
 pub type ScanSink = Arc<dyn Fn(ScanEvent) + Send + Sync>;
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, TS)]
 #[serde(
     tag = "kind",
     rename_all = "camelCase",
@@ -49,7 +51,7 @@ pub enum ScanEvent {
     },
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub enum Completeness {
     Complete,
@@ -59,7 +61,7 @@ pub enum Completeness {
 }
 
 /// 一轮扫描的结果，供「扫描结果」页展示。
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct ScanReport {
     pub root_id: RootId,
@@ -73,7 +75,7 @@ pub struct ScanReport {
     pub issues: Vec<Issue>,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct ScannedProject {
     pub project_id: ProjectId,
@@ -98,7 +100,7 @@ impl ScannedProject {
     }
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct ScannedFolder {
     pub rel: String,
@@ -106,7 +108,7 @@ pub struct ScannedFolder {
     pub material_of: Vec<ProjectId>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub enum MissingKind {
     Project,
@@ -114,7 +116,7 @@ pub enum MissingKind {
     Material,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct MissingItem {
     pub kind: MissingKind,
@@ -124,7 +126,12 @@ pub struct MissingItem {
 
 /// 每个根最新一轮扫描的代数与取消句柄。
 #[derive(Default)]
-pub(super) struct Registry(Mutex<HashMap<RootId, Ticket>>);
+pub(super) struct Registry(Mutex<HashMap<RootId, Slot>>);
+
+struct Slot {
+    ticket: Ticket,
+    running: bool,
+}
 
 #[derive(Clone)]
 struct Ticket {
@@ -134,11 +141,11 @@ struct Ticket {
 
 impl Registry {
     fn begin(&self, root: &RootId) -> Ticket {
-        let mut tickets = self.0.lock().unwrap();
-        let generation = match tickets.get(root) {
+        let mut slots = self.0.lock().unwrap();
+        let generation = match slots.get(root) {
             Some(previous) => {
-                previous.cancel.cancel();
-                previous.generation.next()
+                previous.ticket.cancel.cancel();
+                previous.ticket.generation.next()
             }
             None => Generation::first(),
         };
@@ -146,14 +153,69 @@ impl Registry {
             generation,
             cancel: CancellationToken::new(),
         };
-        tickets.insert(root.clone(), ticket.clone());
+        slots.insert(
+            root.clone(),
+            Slot {
+                ticket: ticket.clone(),
+                running: true,
+            },
+        );
         ticket
     }
 
-    fn cancel(&self, root: &RootId) {
-        if let Some(ticket) = self.0.lock().unwrap().get(root) {
-            ticket.cancel.cancel();
+    /// 已有更新的一轮时，旧的一轮结束不影响状态。
+    fn finish(&self, root: &RootId, ticket: &Ticket) {
+        if ticket.generation.is_current()
+            && let Some(slot) = self.0.lock().unwrap().get_mut(root)
+        {
+            slot.running = false;
         }
+    }
+
+    pub fn cancel(&self, root: &RootId) {
+        if let Some(slot) = self.0.lock().unwrap().get(root) {
+            slot.ticket.cancel.cancel();
+        }
+    }
+
+    pub fn is_running(&self, root: &RootId) -> bool {
+        self.0
+            .lock()
+            .unwrap()
+            .get(root)
+            .is_some_and(|slot| slot.running)
+    }
+}
+
+/// 一轮正在进行的扫描。无论成功、出错还是中途放弃，结束时都会更新状态并通知界面。
+struct Running<'a> {
+    app: &'a App,
+    root: RootId,
+    ticket: Ticket,
+}
+
+impl<'a> Running<'a> {
+    fn begin(app: &'a App, root: &RootId) -> Self {
+        let ticket = app.scans.begin(root);
+        app.updates.publish(Change::Scan {
+            root_id: root.clone(),
+        });
+        Self {
+            app,
+            root: root.clone(),
+            ticket,
+        }
+    }
+}
+
+impl Drop for Running<'_> {
+    fn drop(&mut self) {
+        self.app.scans.finish(&self.root, &self.ticket);
+        // 中途出错时，已核实的部分也写进了数据库。
+        self.app.updates.publish(Change::Catalog);
+        self.app.updates.publish(Change::Scan {
+            root_id: self.root.clone(),
+        });
     }
 }
 
@@ -169,27 +231,34 @@ impl App {
 
     pub async fn scan_root(&self, root: &RootId, sink: ScanSink) -> AppResult<ScanReport> {
         let root = self.store.root(root).await?;
-        let ticket = self.scans.begin(&root.id);
+        let running = Running::begin(self, &root.id);
+        let report = self.scan(&root, &running.ticket, sink).await?;
+        // 文件名索引只影响搜索，建立失败时搜索会标明结果不完整。
+        let _ = self.index_materials().await;
+        Ok(report)
+    }
+
+    async fn scan(&self, root: &Root, ticket: &Ticket, sink: ScanSink) -> AppResult<ScanReport> {
         let number = ticket.generation.number();
         sink(ScanEvent::Started {
             root_id: root.id.clone(),
             generation: number,
         });
 
-        let discovery = self.enumerate(&root, &ticket, &sink).await?;
+        let discovery = self.enumerate(root, ticket, &sink).await?;
         let (main, linked) = self.group_linked(discovery.projects).await?;
         let mut issues = discovery.issues;
         let mut cancelled = discovery.cancelled;
 
         let writer = self.store.scan_writer(ticket.generation.clone());
-        self.follow_case_renames(&root, &main).await?;
+        self.follow_case_renames(root, &main).await?;
         let rows = writer
             .apply_projects(
                 &root.id,
                 main.iter()
                     .map(|item| NewProject {
                         key: item.key.clone(),
-                        display_path: display_under(&root, &item.key),
+                        display_path: display_under(root, &item.key),
                         markers: item.markers.clone(),
                     })
                     .collect(),
@@ -226,7 +295,7 @@ impl App {
                     });
                 }
                 Some((_, Err(error))) if !ticket.generation.is_current() => return Err(error),
-                Some((project, Err(error))) => issues.push(issue_for(&root, &project.key, error)),
+                Some((project, Err(error))) => issues.push(issue_for(root, &project.key, error)),
             }
         }
         drop(verified);
@@ -249,7 +318,7 @@ impl App {
                 if !ticket.generation.is_current() {
                     return Err(error);
                 }
-                issues.push(issue_for(&root, &parent, error));
+                issues.push(issue_for(root, &parent, error));
             }
         }
 
@@ -262,7 +331,7 @@ impl App {
             (false, false) => Completeness::Partial,
             (false, true) => Completeness::Complete,
         };
-        let known = self.known_in(&root).await?;
+        let known = self.known_in(root).await?;
         let mut projects: Vec<_> = main
             .into_iter()
             .filter_map(|item| {
@@ -298,7 +367,7 @@ impl App {
         };
         if ticket.generation.is_current() {
             let mut session = self.session.lock().unwrap();
-            session.reports.insert(root.id, report.clone());
+            session.reports.insert(root.id.clone(), report.clone());
         }
         Ok(report)
     }

@@ -57,9 +57,7 @@ async fn queries_leave_every_byte_in_place() {
     let worktree = &app.worktrees(&project.id).await.unwrap()[0];
     let changes = app.local_changes(&project.id, &worktree.id).await.unwrap();
     assert_eq!(changes.summary.files, 1, "内容没变的文件不算改动");
-    app.compare_commits(&project.id, &first, &head)
-        .await
-        .unwrap();
+    compare(&app, &project.id, &first, &head).await.unwrap();
     assert!(
         before == snapshot(&bench.work()),
         "工作区内的文件发生了变化"
@@ -119,11 +117,8 @@ async fn programs_configured_by_the_repository_do_not_run() {
     let (_, project) = scan_allowing(&app, &bench.work(), "App").await;
     let worktree = &app.worktrees(&project.id).await.unwrap()[0];
     app.local_changes(&project.id, &worktree.id).await.unwrap();
-    let changes = app
-        .compare_commits(&project.id, &first, &head)
-        .await
-        .unwrap();
-    assert_eq!(changes.len(), 1);
+    let changes = compare(&app, &project.id, &first, &head).await.unwrap();
+    assert_eq!(changes.files.len(), 1);
     assert!(!trace.exists(), "仓库配置的程序被执行了");
 }
 
@@ -156,10 +151,7 @@ async fn missing_objects_are_not_downloaded() {
 
     let app = bench.open();
     let (_, project) = scan_allowing(&app, &bench.work(), "App").await;
-    let error = app
-        .compare_commits(&project.id, &first, &head)
-        .await
-        .unwrap_err();
+    let error = compare(&app, &project.id, &first, &head).await.unwrap_err();
     assert_eq!(error.code, ErrorCode::GitFailed, "本地证据不足时如实报告");
     assert!(before == snapshot(&packs), "查询触发了下载");
 

@@ -3,6 +3,7 @@
 use std::path::Path;
 
 use super::access::{containing, require_git, verify_in_roots};
+use super::updates::Change;
 use super::{App, blocking};
 use crate::adapters::fs;
 use crate::adapters::git::ListedWorktree;
@@ -36,8 +37,13 @@ impl App {
     ) -> AppResult<ProjectId> {
         let project = self.store.project(project).await?;
         let owner = self.verify_repository(&project, generation, rebind).await?;
-        self.match_siblings_of(&owner, generation).await?;
-        Ok(owner)
+        let matched = self.match_siblings_of(&owner, generation).await;
+        let _ = self.index_project(&owner).await;
+        self.updates.publish(Change::Catalog);
+        self.updates.publish(Change::Project {
+            project_id: owner.clone(),
+        });
+        matched.map(|()| owner)
     }
 
     pub(super) async fn verify_repository(
@@ -51,7 +57,7 @@ impl App {
         let dir = verify_in_roots(&roots, &project.key).await?;
 
         let checked_ms = self.clock.now_ms();
-        let identity = self.git.identify(&dir).await?;
+        let identity = self.git().identify(&dir).await?;
         if let Some(top) = identity.top_level {
             let top = blocking(move || fs::locate(&top)).await?;
             if !fs::same_place(&project.key, &top) {
@@ -76,7 +82,7 @@ impl App {
             worktrees: Vec::new(),
             unverified: Vec::new(),
         };
-        let listed = self.git.worktrees(&dir).await?;
+        let listed = self.git().worktrees(&dir).await?;
         let placed = blocking(move || {
             Ok::<_, AppError>(
                 listed

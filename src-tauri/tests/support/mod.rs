@@ -7,18 +7,18 @@ use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
-use devdock_core::App;
 use devdock_core::adapters::clock::Clock;
 use devdock_core::adapters::git::cli::GitLimits;
 use devdock_core::adapters::git::{
     CommitInfo, FileChange, GitCli, GitReader, GitResult, GitVersion, ListedWorktree, LocalSide,
     RepoIdentity, WorktreeStatus,
 };
-use devdock_core::adapters::sqlite::ProjectStore;
-use devdock_core::app::ScanReport;
+use devdock_core::adapters::sqlite::{LinkSeen, ProjectStore};
+use devdock_core::app::{Comparison, Revision, ScanReport};
 use devdock_core::domain::catalog::{MaterialLink, Project};
 use devdock_core::domain::ids::{ProjectId, RootId};
 use devdock_core::domain::oid::{HexPrefix, ObjectKind, Oid};
+use devdock_core::{App, AppResult};
 use tokio::sync::Notify;
 
 /// 一个临时工作区和放在它旁边的数据文件。
@@ -210,6 +210,25 @@ pub async fn material(app: &App, project: &ProjectId, name: &str) -> MaterialLin
         .unwrap_or_else(|| panic!("没有找到资料 {name}"))
 }
 
+/// 界面上看到的关联状态，随决定一起提交。
+pub fn seen(link: &MaterialLink) -> LinkSeen {
+    LinkSeen {
+        state: link.state,
+        oid: link.oid.clone(),
+    }
+}
+
+/// 比较两个提交，返回第一页。
+pub async fn compare(
+    app: &App,
+    project: &ProjectId,
+    from: &Oid,
+    to: &Oid,
+) -> AppResult<Comparison> {
+    let at = |oid: &Oid| Revision::Commit { oid: oid.clone() };
+    app.compare_revisions(project, &at(from), &at(to), 0).await
+}
+
 /// 记录每次查询的目录，用来证明未许可的项目没有运行过 Git。
 ///
 /// 还可以让一次工作树列表在读完之后停住，模拟迟到的结果。
@@ -243,6 +262,9 @@ impl RecordingGit {
 
 #[async_trait]
 impl GitReader for RecordingGit {
+    fn program(&self) -> Option<&Path> {
+        self.inner.program()
+    }
     async fn version(&self) -> GitResult<GitVersion> {
         self.inner.version().await
     }
@@ -262,6 +284,10 @@ impl GitReader for RecordingGit {
     async fn status(&self, dir: &Path) -> GitResult<WorktreeStatus> {
         self.note(dir);
         self.inner.status(dir).await
+    }
+    async fn head(&self, dir: &Path) -> GitResult<Option<Oid>> {
+        self.note(dir);
+        self.inner.head(dir).await
     }
     async fn objects_with_prefix(
         &self,

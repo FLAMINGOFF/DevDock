@@ -9,6 +9,8 @@
 
 pub mod adapters;
 pub mod app;
+#[cfg(test)]
+mod bindings;
 pub mod domain;
 pub mod error;
 pub mod sample;
