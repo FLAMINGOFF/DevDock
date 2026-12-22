@@ -1,9 +1,10 @@
 //! 在临时目录里搭出真实的工作区。仓库都由本机 Git 现场生成，提交编号每次不同。
 
 import { execFileSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
+import { setTimeout as sleep } from 'node:timers/promises'
 
 const AUTHOR = {
   GIT_AUTHOR_NAME: 'Demo',
@@ -39,6 +40,23 @@ export class Workspace {
     const file = join(this.path, path)
     mkdirSync(dirname(file), { recursive: true })
     writeFileSync(file, text)
+  }
+
+  /**
+   * 给目录改名。
+   *
+   * Windows 不允许给别的程序正在使用的目录改名，例如恰好有一次 Git 查询在里面运行。和在资源
+   * 管理器里操作一样，稍后再试。
+   */
+  async rename(from, to) {
+    for (let left = 50; ; left -= 1) {
+      try {
+        return renameSync(join(this.path, from), join(this.path, to))
+      } catch (error) {
+        if (left === 0 || !['EBUSY', 'EPERM', 'EACCES'].includes(error.code)) throw error
+      }
+      await sleep(200)
+    }
   }
 
   git(folder, ...args) {

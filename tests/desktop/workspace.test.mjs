@@ -1,4 +1,3 @@
-import { renameSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { launch } from './app.mjs'
@@ -67,6 +66,6 @@ test('真实工作区：两个工作树、空仓库、磁盘变化、重启恢�
   await app.click('看看变了什么')
   await app.see('新文件.txt')
 
-  renameSync(join(workspace.path, 'Harbor'), join(workspace.path, 'Harbor2'))
+  await workspace.rename('Harbor', 'Harbor2')
   await app.see('找不到这个项目的目录')
 })
