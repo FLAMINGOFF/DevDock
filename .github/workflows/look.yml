@@ -1,6 +1,6 @@
 name: 界面截图
 
-# 临时：把 Windows 上的画面写进日志，看完就删。
+# 临时：在 Windows 上核对系统窗口的行为，把结果写进日志，看完就删。
 on:
   pull_request:
     paths:
@@ -13,65 +13,35 @@ concurrency:
   group: look-${{ github.ref }}
   cancel-in-progress: true
 
-env:
-  CARGO_TERM_COLOR: never
-  RUST_VERSION: 1.97.0
-  NODE_VERSION: 22
-
 jobs:
   look:
     name: 界面截图 · ${{ matrix.mode }}
     strategy:
       fail-fast: false
       matrix:
-        mode: [tray, dialog-1, dialog-2, mutant]
-    runs-on: windows-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
-        with:
-          node-version: ${{ env.NODE_VERSION }}
-          cache: npm
-      - run: |
-          rustup toolchain install ${{ env.RUST_VERSION }} --profile minimal
-          rustup default ${{ env.RUST_VERSION }}
-      - run: npm ci
-      # 去掉对接连两次请求的处理，端到端测试应当失败。
-      - if: matrix.mode == 'mutant'
-        run: |
-          $code = Get-Content -Raw src-tauri/src/exit.rs
-          $changed = $code.Replace('let Ok(_asking) = self.asking.try_lock() else {', 'let _ = &self.asking; if std::hint::black_box(false) {')
-          if ($changed -eq $code) { throw 'not changed' }
-          $changed | Set-Content src-tauri/src/exit.rs
-      - run: node node_modules/@tauri-apps/cli/tauri.js build --debug --no-bundle
-      - run: cargo build --locked --manifest-path src-tauri/Cargo.toml --example scan --bin harbor-demo
-      - run: |
-          .github/webdriver.ps1
-          New-Item -ItemType Directory C:\dev
-      - if: matrix.mode != 'mutant'
-        run: node tests/desktop/look.mjs ${{ matrix.mode }}
-        env:
-          TEMP: C:\dev
-          TMP: C:\dev
-      - if: matrix.mode == 'mutant'
-        run: |
-          node --test --test-force-exit tests/desktop/tasks.test.mjs
-          "exit code $LASTEXITCODE"
-          exit 0
-
-  reveal:
-    name: 界面截图 · ${{ matrix.mode }}
-    strategy:
-      fail-fast: false
-      matrix:
-        mode: [reveal-1, reveal-2]
+        include:
+          - { mode: reveal-1, run: 'look-reveal.ps1 -Offset 0' }
+          - { mode: reveal-2, run: 'look-reveal.ps1 -Offset 2' }
+          - { mode: folder-1, run: 'look-folder.ps1 -Offset 0' }
+          - { mode: folder-2, run: 'look-folder.ps1 -Offset 0' }
+          - { mode: folder-3, run: 'look-folder.ps1 -Offset 1' }
+          - { mode: folder-4, run: 'look-folder.ps1 -Offset 3' }
+          - { mode: reveal-shell, run: '' }
     runs-on: windows-latest
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
       - run: New-Item -ItemType Directory C:\dev
-      - run: node tests/desktop/look.mjs ${{ matrix.mode }}
-        env:
-          TEMP: C:\dev
-          TMP: C:\dev
+      - if: matrix.run != ''
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File tests/desktop/${{ matrix.run }}
+      # 由资源管理器启动，权限与用户双击打开的程序相同。
+      - if: matrix.run == ''
+        run: |
+          Copy-Item tests/desktop/look* C:\dev
+          @'
+          powershell -NoProfile -ExecutionPolicy Bypass -File C:\dev\look-reveal.ps1 > C:\dev\out.txt 2>&1
+          echo done > C:\dev\done.txt
+          '@ | Set-Content -Encoding ascii C:\dev\run.cmd
+          explorer.exe C:\dev\run.cmd
+          foreach ($_ in 1..600) { if (Test-Path C:\dev\done.txt) { break }; Start-Sleep -Seconds 1 }
+          Get-Content C:\dev\out.txt

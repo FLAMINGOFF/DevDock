@@ -1,17 +1,47 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
-using System.Drawing;
-using System.Drawing.Imaging;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
-using System.Windows.Forms;
+
+[ComImport, Guid("DC1C5A9C-E88A-4dde-A5A1-60F82A20AEF7")]
+class FileOpenDialog { }
+
+[ComImport, Guid("43826d1e-e718-42ee-bc55-a1e261c37bfe"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+interface IShellItem
+{
+    void BindToHandler(IntPtr a, ref Guid b, ref Guid c, out IntPtr d);
+    void GetParent(out IntPtr a);
+    void GetDisplayName(uint kind, [MarshalAs(UnmanagedType.LPWStr)] out string name);
+}
+
+[ComImport, Guid("42f85136-db7e-439c-85f1-e4075d135fc8"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+interface IFileDialog
+{
+    [PreserveSig] int Show(IntPtr parent);
+    void SetFileTypes(uint count, IntPtr types);
+    void SetFileTypeIndex(uint index);
+    void GetFileTypeIndex(out uint index);
+    void Advise(IntPtr events, out uint cookie);
+    void Unadvise(uint cookie);
+    void SetOptions(uint options);
+    void GetOptions(out uint options);
+    void SetDefaultFolder(IntPtr item);
+    void SetFolder(IntPtr item);
+    void GetFolder(out IntPtr item);
+    void GetCurrentSelection(out IntPtr item);
+    void SetFileName([MarshalAs(UnmanagedType.LPWStr)] string name);
+    void GetFileName([MarshalAs(UnmanagedType.LPWStr)] out string name);
+    void SetTitle([MarshalAs(UnmanagedType.LPWStr)] string title);
+    void SetOkButtonLabel([MarshalAs(UnmanagedType.LPWStr)] string label);
+    void SetFileNameLabel([MarshalAs(UnmanagedType.LPWStr)] string label);
+    void GetResult(out IShellItem item);
+}
 
 public static class Look
 {
-    [StructLayout(LayoutKind.Sequential)]
-    public struct Rect { public int Left, Top, Right, Bottom; }
     delegate bool Each(IntPtr window, IntPtr data);
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
@@ -19,8 +49,6 @@ public static class Look
     [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr window, out uint process);
     [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr window);
     [DllImport("user32.dll")] static extern bool IsWindowEnabled(IntPtr window);
-    [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr window, out Rect rect);
-    [DllImport("user32.dll")] static extern IntPtr GetDlgItem(IntPtr dialog, int id);
     [DllImport("user32.dll")] static extern int GetDlgCtrlID(IntPtr window);
     [DllImport("user32.dll")] static extern bool EnumChildWindows(IntPtr parent, Each each, IntPtr data);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
@@ -30,215 +58,195 @@ public static class Look
     [DllImport("user32.dll", CharSet = CharSet.Unicode, EntryPoint = "SendMessageW")]
     static extern IntPtr SetText(IntPtr window, uint message, IntPtr none, string text);
     [DllImport("user32.dll")] static extern bool PostMessage(IntPtr window, uint message, IntPtr w, IntPtr l);
-    [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
-    [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr window);
 
-    public static string Text(IntPtr window)
+    static string Text(IntPtr window)
     {
         var text = new StringBuilder(4096);
         GetText(window, 0x0D, (IntPtr)text.Capacity, text);
         return text.ToString();
     }
 
-    public static string Type(IntPtr window)
+    static string Type(IntPtr window)
     {
         var text = new StringBuilder(256);
         GetClassName(window, text, text.Capacity);
         return text.ToString();
     }
 
-    /// pid 0 means any process, part "" means any title.
-    public static IntPtr Find(int pid, string type, string part)
+    static List<IntPtr> Children(IntPtr window)
     {
-        if (type == "") type = null;
-        IntPtr window = IntPtr.Zero;
-        while ((window = FindWindowEx(IntPtr.Zero, window, type, null)) != IntPtr.Zero)
-        {
-            uint owner;
-            GetWindowThreadProcessId(window, out owner);
-            if (pid != 0 && owner != pid) continue;
-            if (IsWindowVisible(window) && Text(window).Contains(part)) return window;
-        }
-        return IntPtr.Zero;
-    }
-
-    public static void Tree(IntPtr window)
-    {
-        Console.WriteLine("[" + Type(window) + "] " + Text(window));
-        EnumChildWindows(window, (child, data) =>
-        {
-            Console.WriteLine("  " + GetDlgCtrlID(child) + " [" + Type(child) + "] "
-                + (IsWindowVisible(child) ? "" : "hidden ") + (IsWindowEnabled(child) ? "" : "disabled ")
-                + Text(child).Replace("\r", "").Replace("\n", " / "));
-            return true;
-        }, IntPtr.Zero);
-    }
-
-    public static IntPtr Child(IntPtr window, int id)
-    {
-        IntPtr found = IntPtr.Zero;
-        EnumChildWindows(window, (child, data) =>
-        {
-            if (GetDlgCtrlID(child) != id) return true;
-            found = child;
-            return false;
-        }, IntPtr.Zero);
+        var found = new List<IntPtr>();
+        EnumChildWindows(window, (child, data) => { found.Add(child); return true; }, IntPtr.Zero);
         return found;
     }
 
-    public static bool Enabled(IntPtr dialog, int id) { return IsWindowEnabled(GetDlgItem(dialog, id)); }
-
-    public static void Press(IntPtr dialog, int id)
+    /// The list of files in an Explorer window or a folder window.
+    public static IntPtr View(IntPtr window)
     {
-        PostMessage(dialog, 0x111, (IntPtr)id, GetDlgItem(dialog, id));
+        foreach (var child in Children(window))
+            if (Type(child) == "SHELLDLL_DefView") return child;
+        return IntPtr.Zero;
     }
 
-    [DllImport("user32.dll")] static extern bool SetCursorPos(int x, int y);
-    [DllImport("user32.dll")] static extern void mouse_event(uint what, int x, int y, uint data, IntPtr extra);
+    // ---------------------------------------------------------------- integrity
 
-    /// A real click at a point of the screen.
-    public static void Click(int x, int y, bool right)
+    [DllImport("kernel32.dll")] static extern IntPtr OpenProcess(uint access, bool inherit, int process);
+    [DllImport("advapi32.dll")] static extern bool OpenProcessToken(IntPtr process, uint access, out IntPtr token);
+    [DllImport("advapi32.dll")]
+    static extern bool GetTokenInformation(IntPtr token, int what, byte[] data, int size, out int needed);
+
+    /// 0x2000 is medium, 0x3000 is high.
+    public static string Integrity(int process)
     {
-        SetCursorPos(x, y);
-        Thread.Sleep(300);
-        mouse_event(right ? 0x08u : 0x02u, 0, 0, 0, IntPtr.Zero);
-        Thread.Sleep(50);
-        mouse_event(right ? 0x10u : 0x04u, 0, 0, 0, IntPtr.Zero);
+        IntPtr token;
+        if (!OpenProcessToken(OpenProcess(0x1000, false, process), 8, out token)) return "unknown";
+        int size;
+        GetTokenInformation(token, 25, null, 0, out size);
+        var data = new byte[size];
+        if (!GetTokenInformation(token, 25, data, size, out size)) return "unknown";
+        return "0x" + BitConverter.ToInt32(data, size - 4).ToString("x");
     }
 
-    [DllImport("user32.dll")] static extern void keybd_event(byte key, byte scan, uint what, IntPtr extra);
-
-    public static void Key(byte key)
-    {
-        keybd_event(key, 0, 0, IntPtr.Zero);
-        Thread.Sleep(50);
-        keybd_event(key, 0, 2, IntPtr.Zero);
-        Thread.Sleep(300);
-    }
+    // ---------------------------------------------------------------- reveal
 
     [DllImport("shell32.dll", CharSet = CharSet.Unicode)] static extern IntPtr ILCreateFromPathW(string path);
     [DllImport("shell32.dll")] static extern void ILFree(IntPtr item);
-    [DllImport("shell32.dll")] static extern IntPtr ILFindLastID(IntPtr item);
     [DllImport("shell32.dll")]
     static extern int SHOpenFolderAndSelectItems(IntPtr folder, uint count, IntPtr[] items, uint flags);
 
-    /// Reports the result and the duration of each call.
-    public static string Reveal(string path, bool child, int times)
+    static readonly StringBuilder calls = new StringBuilder();
+    static Stopwatch clock;
+
+    public static long Now() { return clock.ElapsedMilliseconds; }
+    public static string Calls() { lock (calls) return calls.ToString(); }
+
+    /// Asks to select the file at each of these times, on a thread of its own.
+    public static Thread RevealAt(string path, int[] times)
     {
-        var report = "";
+        calls.Clear();
+        clock = Stopwatch.StartNew();
         var thread = new Thread(() =>
         {
-            var folder = ILCreateFromPathW(Path.GetDirectoryName(path));
-            var item = ILCreateFromPathW(path);
-            for (var i = 0; i < times; i++)
+            foreach (var time in times)
             {
-                var clock = Stopwatch.StartNew();
-                var code = SHOpenFolderAndSelectItems(folder, 1, new[] { child ? ILFindLastID(item) : item }, 0);
-                report += " 0x" + code.ToString("x") + " in " + clock.ElapsedMilliseconds + " ms";
+                while (clock.ElapsedMilliseconds < time) Thread.Sleep(1);
+                var start = clock.ElapsedMilliseconds;
+                var folder = ILCreateFromPathW(Path.GetDirectoryName(path));
+                var item = ILCreateFromPathW(path);
+                var code = SHOpenFolderAndSelectItems(folder, 1, new[] { item }, 0);
+                ILFree(item);
+                ILFree(folder);
+                lock (calls)
+                    calls.Append(" " + start + "-" + clock.ElapsedMilliseconds + (code == 0 ? "" : " 0x" + code.ToString("x")));
             }
-            ILFree(item);
-            ILFree(folder);
         });
         thread.SetApartmentState(ApartmentState.STA);
         thread.Start();
-        thread.Join();
-        return report;
+        return thread;
     }
 
-    public static void Close(IntPtr window) { PostMessage(window, 0x10, IntPtr.Zero, IntPtr.Zero); }
+    // ---------------------------------------------------------------- folder window
 
-    public static void Write(IntPtr window, string text) { SetText(window, 0x0C, IntPtr.Zero, text); }
+    const string Title = "Pick a folder";
+    static string chosen;
 
-    static Bitmap Grab(Rectangle area)
+    static Thread Pick()
     {
-        var image = new Bitmap(area.Width, area.Height);
-        using (var canvas = Graphics.FromImage(image))
-            canvas.CopyFromScreen(area.X, area.Y, 0, 0, area.Size);
-        return image;
-    }
-
-    static Rectangle Area(IntPtr window)
-    {
-        Rect rect;
-        GetWindowRect(window, out rect);
-        return Rectangle.Intersect(
-            Rectangle.FromLTRB(rect.Left, rect.Top, rect.Right, rect.Bottom), Screen.PrimaryScreen.Bounds);
-    }
-
-    public static void Save(IntPtr window, string path)
-    {
-        using (var image = Grab(Area(window))) image.Save(path, ImageFormat.Png);
-    }
-
-    public static void SaveScreen(string path)
-    {
-        using (var image = Grab(Screen.PrimaryScreen.Bounds)) image.Save(path, ImageFormat.Png);
-    }
-
-    [DllImport("user32.dll", EntryPoint = "SendMessageW")]
-    static extern IntPtr SendMessage(IntPtr window, uint message, IntPtr w, IntPtr l);
-    [DllImport("user32.dll", EntryPoint = "GetClassLongPtrW")]
-    static extern IntPtr GetClassLongPtr(IntPtr window, int index);
-    static readonly System.Collections.Generic.List<Icon> used = new System.Collections.Generic.List<Icon>();
-
-    static string Size(IntPtr icon)
-    {
-        if (icon == IntPtr.Zero) return "none";
-        var copy = Icon.FromHandle(icon);
-        return copy.Width + "x" + copy.Height;
-    }
-
-    /// The icons that the window and its class offer.
-    public static void Icons(IntPtr window)
-    {
-        Console.WriteLine("icons of [" + Type(window) + "] " + Text(window));
-        for (var which = 0; which < 3; which++)
-            Console.WriteLine("  WM_GETICON " + which + " " + Size(SendMessage(window, 0x7F, (IntPtr)which, IntPtr.Zero)));
-        Console.WriteLine("  class " + Size(GetClassLongPtr(window, -14)) + ", small " + Size(GetClassLongPtr(window, -34)));
-    }
-
-    public static void SetIcon(IntPtr window, int which, string path, int size)
-    {
-        var icon = new Icon(path, size, size);
-        used.Add(icon);
-        SendMessage(window, 0x80, (IntPtr)which, icon.Handle);
-    }
-
-    public static void SaveArea(int x, int y, int width, int height, string path)
-    {
-        using (var image = Grab(new Rectangle(x, y, width, height))) image.Save(path, ImageFormat.Png);
-    }
-
-    /// Starts the program and reports every change of colour in its window.
-    public static void Watch(string program, string prefix, int seconds)
-    {
-        var clock = Stopwatch.StartNew();
-        var child = Process.Start(new ProcessStartInfo(program) { UseShellExecute = true });
-        IntPtr window;
-        while ((window = Find(child.Id, "", "DevDock")) == IntPtr.Zero && clock.ElapsedMilliseconds < 60000)
-            Thread.Sleep(1);
-        Console.WriteLine("window after " + clock.ElapsedMilliseconds + " ms, " + Area(window));
-        string last = null;
-        int saved = 0;
-        while (clock.ElapsedMilliseconds < seconds * 1000)
+        chosen = "nothing";
+        var thread = new Thread(() =>
         {
-            long at = clock.ElapsedMilliseconds;
-            using (var image = Grab(Area(window)))
+            var dialog = (IFileDialog)new FileOpenDialog();
+            dialog.SetOptions(0x20);
+            dialog.SetTitle(Title);
+            if (dialog.Show(IntPtr.Zero) != 0) { chosen = "cancelled"; return; }
+            IShellItem item;
+            dialog.GetResult(out item);
+            item.GetDisplayName(0x80058000, out chosen);
+        });
+        thread.IsBackground = true;
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        return thread;
+    }
+
+    static IntPtr Edit(IntPtr window)
+    {
+        foreach (var child in Children(window))
+            if (GetDlgCtrlID(child) == 1152) return child;
+        return IntPtr.Zero;
+    }
+
+    static string Address(IntPtr window)
+    {
+        foreach (var child in Children(window))
+            if (Type(child) == "ToolbarWindow32")
             {
-                var text = new StringBuilder();
-                foreach (var y in new[] { 0.02, 0.2, 0.5, 0.8 })
-                    foreach (var x in new[] { 0.1, 0.5, 0.9 })
-                        text.Append(" " + image.GetPixel((int)(image.Width * x), (int)(image.Height * y))
-                            .ToArgb().ToString("x8").Substring(2));
-                if (text.ToString() != last)
-                {
-                    last = text.ToString();
-                    Console.WriteLine(at.ToString("D5") + last);
-                    if (saved++ < 8) image.Save(prefix + at.ToString("D5") + ".png", ImageFormat.Png);
-                }
+                var text = Text(child);
+                if (text.Contains(": ")) return text;
             }
-            Thread.Sleep(5);
+        return "";
+    }
+
+    static string Describe(IntPtr window)
+    {
+        var edit = Edit(window);
+        var view = View(window);
+        return (IsWindowVisible(window) ? "visible " : "hidden ")
+            + (edit == IntPtr.Zero ? "no edit" : "[" + Text(edit) + "]")
+            + " address [" + Address(window) + "]"
+            + " view " + (view == IntPtr.Zero ? "none" : IsWindowVisible(view) ? "visible" : "hidden")
+            + " children " + Children(window).Count;
+    }
+
+    static bool Ready(string mode, IntPtr window)
+    {
+        switch (mode)
+        {
+            case "visible": return IsWindowVisible(window);
+            case "view": return IsWindowVisible(window) && View(window) != IntPtr.Zero;
+            case "address": return IsWindowVisible(window) && Address(window) != "";
+            default: return true;
         }
-        Console.WriteLine("pid " + child.Id);
+    }
+
+    /// How a folder window comes up when nobody touches it.
+    public static void WatchFolder(int milliseconds)
+    {
+        Pick();
+        var time = Stopwatch.StartNew();
+        IntPtr window;
+        while ((window = FindWindowEx(IntPtr.Zero, IntPtr.Zero, "#32770", Title)) == IntPtr.Zero) Thread.Sleep(1);
+        string last = null;
+        while (time.ElapsedMilliseconds < milliseconds)
+        {
+            var at = time.ElapsedMilliseconds;
+            var now = Describe(window);
+            if (now != last) Console.WriteLine("  " + at + " ms " + now);
+            last = now;
+            Thread.Sleep(1);
+        }
+        PostMessage(window, 0x111, (IntPtr)2, IntPtr.Zero);
+    }
+
+    /// Writes the path once the window is ready, then presses OK until the window closes.
+    public static string TryFolder(string mode, string path)
+    {
+        var name = Path.GetFileName(path);
+        var picker = Pick();
+        var time = Stopwatch.StartNew();
+        var report = mode + ":";
+        while (time.ElapsedMilliseconds < 20000 && picker.IsAlive)
+        {
+            var window = FindWindowEx(IntPtr.Zero, IntPtr.Zero, "#32770", Title);
+            var edit = window == IntPtr.Zero ? IntPtr.Zero : Edit(window);
+            if (edit == IntPtr.Zero || !Ready(mode, window)) { Thread.Sleep(1); continue; }
+            var before = Text(edit);
+            if (before != name) SetText(edit, 0x0C, IntPtr.Zero, path);
+            PostMessage(window, 0x111, (IntPtr)1, IntPtr.Zero);
+            report += " " + time.ElapsedMilliseconds + " [" + before + "]";
+            Thread.Sleep(500);
+        }
+        picker.Join(1000);
+        return report + " -> " + (chosen == path ? "right" : "WRONG " + chosen);
     }
 }
