@@ -657,8 +657,12 @@ dependencies = [
  "async-trait",
  "encoding_rs",
  "futures-util",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
  "notify",
  "rusqlite",
+ "rustix",
  "serde",
  "serde_json",
  "tauri",
@@ -672,6 +676,7 @@ dependencies = [
  "tokio-util",
  "ts-rs",
  "uuid",
+ "windows",
 ]
 
 [[package]]

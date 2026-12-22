@@ -4,4 +4,6 @@ pub mod clock;
 pub mod editor;
 pub mod fs;
 pub mod git;
+pub mod health;
+pub mod process;
 pub mod sqlite;
