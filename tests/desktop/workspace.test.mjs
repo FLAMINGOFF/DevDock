@@ -6,7 +6,11 @@ import { Workspace } from './workspace.mjs'
 
 test('真实工作区：两个工作树、空仓库、磁盘变化、重启恢复和目录改名', async t => {
   const workspace = new Workspace()
-  t.after(() => workspace.remove())
+  let app
+  t.after(async () => {
+    await app?.close()
+    workspace.remove()
+  })
   workspace.init('Harbor')
   workspace.write('Harbor/src/app.txt', '一\n二\n')
   const first = workspace.commit('Harbor', '第一版')
@@ -20,8 +24,7 @@ test('真实工作区：两个工作树、空仓库、磁盘变化、重启恢�
   workspace.write('笔记/想法.md', '# 想法\n')
   workspace.register('Harbor', '空仓库')
 
-  let app = await launch(workspace.data)
-  t.after(() => app.close())
+  app = await launch(workspace.data)
 
   await app.click('Harbor')
   await app.see('审查报告')

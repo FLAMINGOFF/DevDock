@@ -5,9 +5,13 @@ import { Workspace } from './workspace.mjs'
 
 test('从样例开始：确认、忽略、保存位置，重启后接着做', async t => {
   const workspace = new Workspace()
-  t.after(() => workspace.remove())
-  let app = await launch(workspace.data)
-  t.after(() => app.close())
+  let app
+  // 先关闭程序。Windows 不允许删除正在使用的文件。
+  t.after(async () => {
+    await app?.close()
+    workspace.remove()
+  })
+  app = await launch(workspace.data)
 
   await app.see('从上次停下的地方继续')
   await app.click('打开样例')
