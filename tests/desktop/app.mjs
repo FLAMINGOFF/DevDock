@@ -116,8 +116,12 @@ class App {
     })
   }
 
-  /** 点击名称符合的控件。没有完全相同的，就找以它开头的，例如后面带数量的标签。 */
-  async click(name) {
+  /**
+   * 点击名称符合的控件。没有完全相同的，就找以它开头的，例如后面带数量的标签。
+   *
+   * 点下去之前先用这个控件调用 `before`，它可以作为脚本的参数。
+   */
+  async click(name, before = () => {}) {
     const text = literal(name)
     const controls =
       '//*[self::button or self::summary or self::label or @role="option"][not(@disabled)]'
@@ -129,6 +133,7 @@ class App {
     for (;;) {
       const id = await this.#find(`控件「${name}」`, paths)
       try {
+        await before({ [ELEMENT]: id })
         return await this.#call('POST', `/element/${id}/click`, {})
       } catch (error) {
         if (!NOT_YET.includes(error.code) || Date.now() > deadline) throw error
