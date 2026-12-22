@@ -23,6 +23,7 @@ desktop = [
     "dep:tauri-plugin-dialog",
     "dep:tauri-plugin-opener",
     "dep:tauri-plugin-single-instance",
+    "windows/UI_ViewManagement",
 ]
 
 [build-dependencies]

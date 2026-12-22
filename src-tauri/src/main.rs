@@ -48,6 +48,10 @@ fn main() {
                 .data_directory(data.clone())
                 .on_navigation(is_own_page)
                 .on_new_window(|_, _| NewWindowResponse::Deny);
+            #[cfg(windows)]
+            if let Some(color) = page_color() {
+                window = window.background_color(color);
+            }
             if let Some(port) = debug_port() {
                 window = window.additional_browser_args(&format!(
                     "{BROWSER_ARGS} --remote-debugging-port={port}"
@@ -70,6 +74,23 @@ fn main() {
                 tauri::async_runtime::block_on(app.state::<Desk>().close());
             }
         });
+}
+
+/// 当前系统配色下页面的底色，与 `ui/src/app/theme.css` 里的 `--base` 一致。
+///
+/// WebView2 启动时窗口还是空的，开机后第一次打开会持续几秒。先填上这个颜色，深色界面就不会先白
+/// 一阵。
+#[cfg(windows)]
+fn page_color() -> Option<tauri::window::Color> {
+    use tauri::window::Color;
+    use windows::UI::ViewManagement::{UIColorType, UISettings};
+
+    let system = UISettings::new().and_then(|it| it.GetColorValue(UIColorType::Background));
+    // 浅色时是白色，深色时是黑色。
+    Some(match system.ok()?.G {
+        0..128 => Color(0x18, 0x1b, 0x22, 0xff),
+        _ => Color(0xff, 0xff, 0xff, 0xff),
+    })
 }
 
 /// 端到端测试通过这个端口驱动 WebView2。只有调试版可以打开。
