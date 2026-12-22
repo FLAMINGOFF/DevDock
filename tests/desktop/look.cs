@@ -106,6 +106,16 @@ public static class Look
         mouse_event(right ? 0x10u : 0x04u, 0, 0, 0, IntPtr.Zero);
     }
 
+    [DllImport("user32.dll")] static extern void keybd_event(byte key, byte scan, uint what, IntPtr extra);
+
+    public static void Key(byte key)
+    {
+        keybd_event(key, 0, 0, IntPtr.Zero);
+        Thread.Sleep(50);
+        keybd_event(key, 0, 2, IntPtr.Zero);
+        Thread.Sleep(300);
+    }
+
     public static void Close(IntPtr window) { PostMessage(window, 0x10, IntPtr.Zero, IntPtr.Zero); }
 
     public static void Write(IntPtr window, string text) { SetText(window, 0x0C, IntPtr.Zero, text); }

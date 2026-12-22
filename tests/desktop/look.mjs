@@ -363,18 +363,119 @@ ${script}
       'menu',
       `Click (Overflow) 'DevDock' $true; Start-Sleep -Milliseconds 1500; Names ([Look]::Find(0, '#32768', ''))`,
     )
-    look(
-      'quit',
-      `Click ([Look]::Find(0, '#32768', '')) '退出' $false; Start-Sleep -Milliseconds 1500`,
-    )
+    // 菜单里的最后一项是「退出」。
+    look('quit', `[Look]::Key(0x26); [Look]::Key(0x0D); Start-Sleep -Milliseconds 1500`)
     await app.see('还有任务在运行')
     await app.click('停止并退出')
     await app.exited()
     console.log('从托盘菜单退出成功')
+  } catch (error) {
+    console.log(`!! ${error.message}`)
   } finally {
     flush()
     await app?.close()
     await workspace.remove()
+  }
+}
+
+/** 资源管理器的窗口里选中了什么，每次变化输出一行。 */
+const SELECTED = seconds => `
+$shell = New-Object -ComObject Shell.Application
+$clock = [Diagnostics.Stopwatch]::StartNew()
+$last = ''
+while ($clock.Elapsed.TotalSeconds -lt ${seconds}) {
+  $now = @($shell.Windows() | ForEach-Object {
+    try {
+      $picked = @($_.Document.SelectedItems() | ForEach-Object { $_.Path }) -join ', '
+      '  ' + $_.LocationURL + ' selected [' + $picked + '] focused [' + $_.Document.FocusedItem.Path + ']'
+    } catch { '  not ready: ' + $_ }
+  }) -join [Environment]::NewLine
+  if ($now -ne $last) { '{0:N1} s' -f $clock.Elapsed.TotalSeconds; $now; $last = $now }
+  Start-Sleep -Milliseconds 100
+}`
+
+/** 在文件管理器中显示：窗口里有没有选中这个文件。 */
+async function reveal() {
+  theme(true)
+  const workspace = new Workspace()
+  workspace.write('笔记 (旧)/想法.md', '# 想法\n')
+  workspace.write('笔记 (旧)/图.png', 'x')
+  workspace.init('Harbor')
+  workspace.write('Harbor/src/app.txt', '一\n')
+  workspace.commit('Harbor', '第一版')
+  workspace.write('Harbor/src/app.txt', '二\n')
+  let app
+  const seen = name => {
+    console.log(`-- ${name}`)
+    console.log(
+      tool(`${SELECTED(12)}
+[Look]::SaveScreen('${file(`reveal-${name}`)}')
+$shell.Windows() | ForEach-Object { $_.Quit() }`),
+    )
+    flush()
+  }
+  try {
+    app = await launch(workspace.data)
+    await app.click('添加工作区')
+    await app.chooseFolder('选择要管理的工作区', workspace.path)
+    await app.click('把 笔记 (旧) 登记为项目')
+    await app.click('笔记 (旧)')
+    await app.click('在文件管理器中显示 图.png')
+    seen('first')
+    await app.click('在文件管理器中显示 想法.md')
+    seen('second')
+    await app.click('打开目录')
+    seen('folder')
+    await app.click('work')
+    await app.click('允许读取 Harbor 的 Git 状态')
+    await app.click('Harbor')
+    await app.click('本地改动')
+    await app.click('在文件管理器中显示 src/app.txt')
+    seen('nested')
+    // 对照：资源管理器自己的参数。
+    const path = join(workspace.path, '笔记 (旧)', '图.png')
+    powershell(`Start-Process explorer.exe '/select,"${path}"'`)
+    seen('explorer')
+  } finally {
+    flush()
+    await app?.close()
+    await workspace.remove()
+  }
+}
+
+/** 冷启动时任务栏上的图标，`before` 没有在启动之后再设一次。 */
+async function taskbar(first) {
+  theme(true)
+  const order = first === 'before' ? ['before', 'after'] : ['after', 'before']
+  for (const round of [1, 2, 3]) {
+    for (const version of order) {
+      const data = mkdtempSync(join(tmpdir(), 'devdock-'))
+      process.env.DEVDOCK_DATA_DIR = data
+      powershell(DROP_CACHE)
+      const started = Date.now()
+      const pid = Number(
+        powershell(`(Start-Process '${join(built, `${version}.exe`)}' -PassThru).Id`),
+      )
+      const area = name =>
+        tool(
+          `[Look]::SaveArea(700, 1032, 660, 48, '${file(`taskbar-${first}-${round}-${version}-${name}`)}')`,
+        )
+      await until('窗口', () => readWindow(pid) !== null, 90_000)
+      area('0')
+      await until('首页', () => readWindow(pid).includes('打开样例'), 90_000)
+      console.log(`${round} ${version} 首页用了 ${Date.now() - started} 毫秒`)
+      await sleep(3_000)
+      area('1')
+      flush()
+      control(pid, 'close')
+      await until(
+        '退出',
+        () => powershell(`(Get-Process -Id ${pid} -ErrorAction SilentlyContinue).Id`) === '',
+      )
+      await sleep(2_000)
+      delete process.env.DEVDOCK_DATA_DIR
+      rmSync(data, { recursive: true, force: true, maxRetries: 20, retryDelay: 200 })
+    }
   }
 }
 
@@ -444,6 +545,11 @@ Add-Type -AssemblyName System.Windows.Forms
 )
 const built = join(import.meta.dirname, '../../src-tauri/target/debug')
 const modes = {
+  reveal: () => step('定位文件', reveal),
+  'taskbar-1': () => step('任务栏 1', () => taskbar('before')),
+  'taskbar-2': () => step('任务栏 2', () => taskbar('after')),
+  'taskbar-3': () => step('任务栏 3', () => taskbar('before')),
+  'taskbar-4': () => step('任务栏 4', () => taskbar('after')),
   wizard: () => step('安装向导', wizard),
   native: () => step('系统窗口', native),
   tray: () => step('托盘', tray),

@@ -24,7 +24,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        mode: [native, light, icons, tray, demo]
+        mode: [reveal, tray, taskbar-1, taskbar-2, taskbar-3, taskbar-4]
     runs-on: windows-latest
     timeout-minutes: 15
     steps:
@@ -40,11 +40,13 @@ jobs:
       - run: |
           node node_modules/@tauri-apps/cli/tauri.js build --debug --no-bundle
           Copy-Item src-tauri/target/debug/devdock.exe src-tauri/target/debug/after.exe
-      # 去掉底色，作为对照。
-      - if: matrix.mode == 'startup'
+      # 启动之后不再设一次图标，作为对照。
+      - if: startsWith(matrix.mode, 'taskbar')
         run: |
           $code = Get-Content -Raw src-tauri/src/main.rs
-          $code.Replace('window = window.background_color(color);', 'let _ = color;') | Set-Content src-tauri/src/main.rs
+          $changed = $code.Replace('window.set_icon(icon.clone())?;', 'let _ = (icon, &window);')
+          if ($changed -eq $code) { throw 'not changed' }
+          $changed | Set-Content src-tauri/src/main.rs
           node node_modules/@tauri-apps/cli/tauri.js build --debug --no-bundle
           Copy-Item src-tauri/target/debug/devdock.exe src-tauri/target/debug/before.exe
           Copy-Item src-tauri/target/debug/after.exe src-tauri/target/debug/devdock.exe
@@ -56,20 +58,3 @@ jobs:
         env:
           TEMP: C:\dev
           TMP: C:\dev
-
-  wizard:
-    name: 安装向导截图
-    runs-on: windows-latest
-    timeout-minutes: 25
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
-        with:
-          node-version: ${{ env.NODE_VERSION }}
-          cache: npm
-      - run: |
-          rustup toolchain install ${{ env.RUST_VERSION }} --profile minimal
-          rustup default ${{ env.RUST_VERSION }}
-      - run: npm ci
-      - run: node node_modules/@tauri-apps/cli/tauri.js build --ci
-      - run: node tests/desktop/look.mjs wizard
