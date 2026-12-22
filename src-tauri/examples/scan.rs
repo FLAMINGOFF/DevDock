@@ -2,34 +2,49 @@
 //!
 //! ```sh
 //! cargo run --example scan -- --sample
-//! cargo run --example scan -- D:\work --allow HarborAPI
+//! cargo run --example scan -- D:\work --allow HarborAPI --allow team/App
 //! ```
 //!
-//! 只有写在 `--allow` 后面的项目才会运行只读 Git 查询。结果默认写入临时数据文件，退出后删除。
-//! 用 `--data` 指定数据目录后会保留下来，桌面版以同一个目录启动即可看到。
+//! 只有写在 `--allow` 后面的项目才会运行只读 Git 查询。可以写相对工作区的位置，目录名在工作区里
+//! 只出现一次时也可以只写目录名。有一个对不上或者分不清，就全部不许可，并以错误结束。
+//!
+//! 结果默认写入临时数据文件，退出后删除。用 `--data` 指定数据目录后会保留下来，桌面版以同一个
+//! 目录启动即可看到。
 
 use std::error::Error;
 use std::path::PathBuf;
+use std::process::ExitCode;
 use std::sync::Arc;
 
 use devdock_core::adapters::clock::SystemClock;
 use devdock_core::adapters::git::{GitCli, GitReader};
 use devdock_core::adapters::sqlite::{FILE_NAME, ProjectStore};
-use devdock_core::domain::catalog::GitAccess;
+use devdock_core::app::ScannedProject;
+use devdock_core::domain::catalog::{GitAccess, Root};
 use devdock_core::domain::marker::Marker;
 use devdock_core::domain::material::LinkState;
 use devdock_core::{App, sample};
 
 #[tokio::main]
-async fn main() -> Result<(), Box<dyn Error>> {
+async fn main() -> ExitCode {
+    match run(std::env::args().skip(1)).await {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("{error}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+pub async fn run(args: impl Iterator<Item = String>) -> Result<(), Box<dyn Error>> {
     let mut dir = None;
     let mut data = None;
     let mut allowed = Vec::new();
-    let mut args = std::env::args().skip(1);
+    let mut args = args;
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--sample" => dir = None,
-            "--allow" => allowed.push(args.next().ok_or("--allow 后面需要项目目录名")?),
+            "--allow" => allowed.push(args.next().ok_or("--allow 后面需要项目的位置或目录名")?),
             "--data" => data = Some(args.next().ok_or("--data 后面需要数据目录")?),
             path => dir = Some(PathBuf::from(path)),
         }
@@ -53,11 +68,14 @@ async fn main() -> Result<(), Box<dyn Error>> {
         }
     };
     let root = app.add_root(&workspace).await?;
-    app.scan_root(&root.id, Arc::new(|_| {})).await?;
-    for project in app.projects().await? {
-        if allowed.iter().any(|name| name == project.key.name())
-            && let Some(issue) = app.set_git_access(&project.id, true).await?.issue
-        {
+    let found = app.scan_root(&root.id, Arc::new(|_| {})).await?.projects;
+    // 先全部对上，再逐个许可。
+    let chosen: Result<Vec<_>, _> = allowed
+        .iter()
+        .map(|given| choose(&root, &found, given))
+        .collect();
+    for project in chosen? {
+        if let Some(issue) = app.set_git_access(&project.project_id, true).await?.issue {
             eprintln!("{}：{issue}", project.name);
         }
     }
@@ -110,4 +128,53 @@ async fn main() -> Result<(), Box<dyn Error>> {
         println!("问题  {}：{}", issue.rel, issue.message);
     }
     Ok(())
+}
+
+/// `--allow` 指的是工作区里的哪个项目。先按相对工作区的位置找，再找只出现一次的目录名。
+fn choose<'a>(
+    root: &Root,
+    found: &'a [ScannedProject],
+    given: &str,
+) -> Result<&'a ScannedProject, String> {
+    let written = if cfg!(windows) {
+        given.replace('\\', "/")
+    } else {
+        given.to_owned()
+    };
+    let parts = written.split('/').filter(|part| !part.is_empty());
+    let parts: Vec<_> = parts.collect();
+    // 「.」是工作区自己，它的相对位置是空的。
+    let place = match parts.as_slice() {
+        ["."] => String::new(),
+        [".", rest @ ..] => rest.join("/"),
+        all => all.join("/"),
+    };
+    let exact = found.iter().find(|project| project.rel == place);
+    if let Some(exact) = exact.filter(|_| !given.is_empty()) {
+        return Ok(exact);
+    }
+    let name = |project: &ScannedProject| match project.rel.rsplit('/').next() {
+        Some("") | None => root.key.name().to_owned(),
+        Some(name) => name.to_owned(),
+    };
+    let mut listed: Vec<_> = found
+        .iter()
+        .filter(|project| name(project) == place)
+        .collect();
+    let reason = match listed.as_slice() {
+        [only] => return Ok(only),
+        [] => {
+            listed = found.iter().collect();
+            "工作区里没有这个项目。找到的有："
+        }
+        _ => "不止一个项目叫这个名字，请写出其中一个的位置：",
+    };
+    let places = listed.iter().map(|project| match project.rel.as_str() {
+        "" => "\n  .".to_owned(),
+        rel => format!("\n  {rel}"),
+    });
+    Err(format!(
+        "--allow {given}：{reason}{}",
+        places.collect::<String>()
+    ))
 }

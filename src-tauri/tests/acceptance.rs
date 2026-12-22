@@ -143,6 +143,46 @@ async fn g1_sample_never_overwrites_existing_files() {
 }
 
 #[tokio::test]
+async fn g1_sample_leaves_a_real_project_with_the_same_name_alone() {
+    // 数据文件里已经有一个同名的真实项目，用户没有许可读取它。
+    let bench = Bench::new();
+    let repo = bench.repo(sample::HARBOR);
+    repo.commit("一", &[("go.mod", "module real\n")]);
+    let git = RecordingGit::new();
+    let app = bench.open_with(git.clone());
+    let root = add_root(&app, &bench.work()).await;
+    scan(&app, &root).await;
+    let real = project_at(&app, sample::HARBOR).await.id;
+    app.set_git_access(&real, false).await.unwrap();
+    let before = git.dirs().len();
+
+    let workspace = bench.outside("sample");
+    sample::generate(git.program().unwrap(), None, &workspace).unwrap();
+    sample::register(&app, &workspace).await.unwrap();
+
+    let real = app.project(&real).await.unwrap();
+    assert_eq!(real.git_access, GitAccess::Denied);
+    assert!(app.task_board(&real.id).await.unwrap().tasks.is_empty());
+    assert!(app.worktrees(&real.id).await.unwrap().is_empty());
+    let queried = git.dirs().split_off(before);
+    assert!(!queried.is_empty());
+    assert!(
+        queried
+            .iter()
+            .all(|dir| !dir.starts_with(real.key.as_path())),
+        "{queried:?}"
+    );
+    // 样例自己的那一个照常可用。
+    let projects = app.projects().await.unwrap();
+    let mut others = projects.into_iter().filter(|other| other.id != real.id);
+    let shown = others
+        .find(|other| other.key.name() == sample::HARBOR)
+        .unwrap();
+    assert_eq!(shown.git_access, GitAccess::Allowed);
+    assert_eq!(app.task_board(&shown.id).await.unwrap().tasks.len(), 3);
+}
+
+#[tokio::test]
 async fn g2_clones_with_the_same_remote_stay_separate() {
     let bench = Bench::new();
     let origin = Bench::new();

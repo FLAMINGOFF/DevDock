@@ -155,18 +155,24 @@ pub fn generate(git: &Path, service: Option<&Path>, workspace: &Path) -> AppResu
 }
 
 /// 把生成好的样例登记到应用。样例仓库由 DevDock 创建，因此直接许可只读查询。
+///
+/// 只认样例工作区里的那一个目录。数据文件可能是复用的，里面也许有同名的真实项目，它的许可由
+/// 用户决定。
 pub async fn register(app: &App, workspace: &Path) -> AppResult<()> {
     let root = app.add_root(workspace).await?;
     app.scan_root(&root.id, Arc::new(|_| {})).await?;
-    for project in app.projects().await? {
-        if project.key.name() == HARBOR {
-            let outcome = app.set_git_access(&project.id, true).await?;
-            if let Some(issue) = outcome.issue {
-                return Err(issue);
-            }
-            add_tasks(app, outcome.project_id).await?;
-        }
+    let harbor = root.key.child(HARBOR);
+    let project = app
+        .projects()
+        .await?
+        .into_iter()
+        .find(|project| project.key == harbor)
+        .ok_or_else(|| AppError::not_found("样例项目"))?;
+    let outcome = app.set_git_access(&project.id, true).await?;
+    if let Some(issue) = outcome.issue {
+        return Err(issue);
     }
+    add_tasks(app, outcome.project_id).await?;
     for folder in [MAP_GARDEN, FIELD_NOTES] {
         app.register_folder(&root.id, folder).await?;
     }
