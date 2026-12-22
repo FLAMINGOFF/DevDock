@@ -1,0 +1,48 @@
+import { ok } from 'node:assert/strict'
+import { test } from 'node:test'
+import { launch } from './app.mjs'
+import { Workspace } from './workspace.mjs'
+
+test('从样例开始：确认、忽略、保存位置，重启后接着做', async t => {
+  const workspace = new Workspace()
+  t.after(() => workspace.remove())
+  let app = await launch(workspace.data)
+  t.after(() => app.close())
+
+  await app.see('从上次停下的地方继续')
+  await app.click('打开样例')
+  await app.click('HarborAPI')
+  await app.see('在本地只对应这一个提交')
+  await app.click('第六轮验收报告.md')
+  await app.see('虚构样例')
+  await app.click('确认关联')
+  await app.see('撤销确认')
+  await app.click('第五轮验收报告')
+  await app.see('第五轮验收报告.md')
+  await app.click('忽略建议')
+  await app.see('已忽略 1')
+
+  await app.click('第六轮验收报告')
+  await app.click('第六轮验收报告.md')
+  await app.click('保存位置')
+  await app.fill('下一步', '核对重启后的健康检查结果')
+  await app.click('保存')
+  await app.see('已保存 · 核对重启后的健康检查结果')
+
+  await app.click('版本对比')
+  await app.see('个文件发生变化')
+  await app.close()
+
+  app = await launch(workspace.data)
+  // 样例和真实工作区分开，重新启动后仍然从真实工作区开始。
+  await app.see('从上次停下的地方继续')
+  ok(!(await app.text()).includes('HarborAPI'))
+  await app.click('打开样例')
+  await app.see('继续上次的工作')
+  await app.click('继续')
+  await app.see('没有变化')
+  await app.click('回到这个位置')
+  await app.see('撤销确认')
+  await app.see('虚构样例')
+  await app.see('已忽略 1')
+})

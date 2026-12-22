@@ -15,6 +15,7 @@ concurrency:
 env:
   CARGO_TERM_COLOR: never
   RUST_VERSION: 1.97.0
+  NODE_VERSION: 22
 
 jobs:
   contracts:
@@ -46,3 +47,58 @@ jobs:
         run: node .github/report.mjs 静态检查 cargo clippy --locked --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
       - name: 测试
         run: node .github/report.mjs 测试 cargo test --locked --manifest-path src-tauri/Cargo.toml --no-fail-fast
+
+  ui:
+    name: 界面
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+      - run: npm ci
+      - name: 格式与静态检查
+        run: node .github/report.mjs 界面检查 npm run check
+      - name: 测试
+        run: node .github/report.mjs 界面测试 npm test
+      - name: 类型检查与构建
+        run: node .github/report.mjs 界面构建 npm run build
+
+  desktop:
+    name: 桌面版 · ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+      - name: 安装 Rust
+        run: |
+          rustup toolchain install ${{ env.RUST_VERSION }} --profile minimal --component clippy
+          rustup default ${{ env.RUST_VERSION }}
+      - name: 安装 WebKitGTK 与虚拟显示器
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends libwebkit2gtk-4.1-dev webkit2gtk-driver xvfb dbus fonts-noto-cjk
+      - run: npm ci
+      - name: 构建界面
+        run: npm run build
+      - name: 静态检查
+        run: node .github/report.mjs 桌面版静态检查 cargo clippy --locked --manifest-path src-tauri/Cargo.toml --features desktop --bins -- -D warnings
+      - name: 构建桌面版
+        run: node .github/report.mjs 桌面版构建 node node_modules/@tauri-apps/cli/tauri.js build --debug --no-bundle
+      - name: 构建预置数据的示例
+        run: cargo build --locked --manifest-path src-tauri/Cargo.toml --example scan
+      - name: 端到端测试
+        if: runner.os == 'Windows'
+        run: node .github/report.mjs 端到端测试 node --test --test-concurrency=1 "tests/desktop/*.test.mjs"
+      - name: 端到端测试
+        if: runner.os == 'Linux'
+        run: xvfb-run -a -s "-screen 0 1600x1000x24" dbus-run-session -- node .github/report.mjs 端到端测试 node --test --test-concurrency=1 "tests/desktop/*.test.mjs"
