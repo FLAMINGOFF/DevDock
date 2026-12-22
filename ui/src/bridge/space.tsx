@@ -1,6 +1,6 @@
 //! 当前的数据空间，以及读取它的查询。
 
-import { type QueryKey, useQuery, useQueryClient } from '@tanstack/react-query'
+import { type QueryClient, type QueryKey, useQuery, useQueryClient } from '@tanstack/react-query'
 import { createContext, type ReactNode, useContext, useEffect, useMemo } from 'react'
 import { type Commands, commandsFor, machine, type Space } from './commands'
 import type { Change, MaterialId, ProjectId, RootId, WorktreeId, WorktreeView } from './types'
@@ -136,6 +136,24 @@ export function affectedBy(space: Space, change: Change): QueryKey[] {
 }
 
 /**
+ * 重新读取符合条件的查询。
+ *
+ * 第一次读取还没有返回的查询，react-query 会沿用那一次，得到的可能是变化之前的内容。所以等它返回
+ * 之后再读一次。
+ */
+function reread(client: QueryClient, queryKey: QueryKey) {
+  const first = client
+    .getQueryCache()
+    .findAll({ queryKey, fetchStatus: 'fetching' })
+    .filter(query => query.state.data === undefined)
+  void client.invalidateQueries({ queryKey })
+  for (const query of first) {
+    const again = () => client.invalidateQueries({ queryKey: query.queryKey, exact: true })
+    query.promise?.then(again, again)
+  }
+}
+
+/**
  * 接收变化通知并重新读取受影响的部分。
  *
  * 通知带连续的序号。出现缺口说明丢过通知，此时重新读取全部内容。
@@ -147,16 +165,14 @@ export function useLiveUpdates(ready: boolean) {
     if (!ready) return
     let live = true
     let last: number | undefined
-    const refreshAll = () => void client.invalidateQueries({ queryKey: [space] })
+    const refreshAll = () => reread(client, [space])
     api
       .subscribe(({ seq, change }) => {
         if (!live) return
         const missed = last !== undefined && seq !== last + 1
         last = seq
         if (missed) return refreshAll()
-        for (const queryKey of affectedBy(space, change)) {
-          void client.invalidateQueries({ queryKey })
-        }
+        for (const queryKey of affectedBy(space, change)) reread(client, queryKey)
       })
       // 订阅生效前的变化不会补发，所以再完整读取一次。
       .then(() => live && refreshAll())

@@ -72,6 +72,21 @@ test('第一次启动：添加工作区并显示扫描进度，取消选择则�
   expect(screen.getByRole('button', { name: '重新扫描' })).toBeEnabled()
 })
 
+test('扫描结束的通知先到、之前读的报告后到时，再读一次', async () => {
+  const desk = new Desk()
+  let answer = (_: ScanReport | null) => {}
+  desk.on('scan_report', () => new Promise(resolve => (answer = resolve)))
+  const user = desk.open()
+  await user.click(await screen.findByRole('button', { name: 'work' }))
+  await waitFor(() => expect(desk.got('scan_report')).toHaveLength(1))
+
+  desk.on('scan_report', () => report())
+  await desk.tell({ kind: 'scan', rootId: root.id, running: false })
+  answer(null)
+  expect(await screen.findByText('没有发现带项目标记的目录。')).toBeVisible()
+  expect(desk.got('scan_report')).toHaveLength(2)
+})
+
 test('扫描途中目录又变了，由新的一轮给出结果，不当作出错', async () => {
   const desk = new Desk()
   const user = desk.open()
