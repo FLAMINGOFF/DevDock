@@ -138,11 +138,15 @@ mod tests {
         std::fs::write(dir.join("src/deep/a.rs"), "a").unwrap();
         let (_watch, log) = watch(&dir, Depth::Tree);
 
-        // 准备文件时的写入可能稍后才送达，先等它们过去。
         let quiet = Duration::from_millis(500);
+        let read = || {
+            std::fs::read(dir.join("src/deep/a.rs")).unwrap();
+            std::fs::read_dir(dir.join("src")).unwrap().count();
+        };
+        // Windows 会把准备文件时的目录时间更新推迟到下一次打开目录，所以先读一遍再等事件过去。
+        read();
         while log.recv_timeout(quiet).is_ok() {}
-        std::fs::read(dir.join("src/deep/a.rs")).unwrap();
-        std::fs::read_dir(dir.join("src")).unwrap().count();
+        read();
         assert_eq!(log.recv_timeout(quiet).ok(), None, "读取不应触发变化");
         std::fs::write(dir.join("src/deep/b.rs"), "b").unwrap();
         assert!(wait_for(&log, |entry, path| entry && path.ends_with("b.rs")));
