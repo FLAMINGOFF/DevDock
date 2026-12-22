@@ -295,6 +295,33 @@ async fn g3_worktrees_outside_the_root_are_only_mentioned() {
     assert!(app.worktrees_outside(&project.id).is_empty());
 }
 
+/// CI 的临时目录在 C 盘，编译结果在 D 盘。只有一个盘的电脑上，这里就是两个普通的工作区。
+#[tokio::test]
+async fn g3_worktrees_on_two_drives_stay_in_one_project() {
+    let bench = Bench::new();
+    let elsewhere = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    let repo = bench.repo("App");
+    repo.commit("一", &[("a.txt", "1\n")]);
+    let hotfix = repo.detached_worktree(&elsewhere.path().join("App-hotfix"));
+    hotfix.write("a.txt", "2\n");
+
+    let app = bench.open();
+    let (home, project) = scan_allowing(&app, &bench.work(), "App").await;
+    let away = add_root(&app, elsewhere.path()).await;
+    for root in [&away, &home, &away] {
+        scan(&app, root).await;
+        assert_eq!(app.projects().await.unwrap().len(), 1);
+    }
+    let trees = app.worktrees(&project.id).await.unwrap();
+    assert_eq!(trees.len(), 2);
+    assert!(app.worktrees_outside(&project.id).is_empty());
+    for tree in trees {
+        let changes = app.local_changes(&project.id, &tree.id).await.unwrap();
+        let expected = usize::from(tree.display_path.ends_with("App-hotfix"));
+        assert_eq!(changes.summary.files, expected, "{}", tree.display_path);
+    }
+}
+
 #[tokio::test]
 async fn g3_unreadable_folders_are_explained() {
     let bench = Bench::new();
