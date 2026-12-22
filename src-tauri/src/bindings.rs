@@ -33,7 +33,10 @@ impl TypeVisitor for Declarations {
         // 基本类型和容器没有自己的声明。
         if T::output_path().is_some() {
             let docs = T::docs().unwrap_or_default();
-            let declaration = format!("{docs}export {}\n", T::decl(&self.config));
+            let declaration = format!("{docs}export {}", T::decl(&self.config));
+            // ts-rs 在注释之后会留下行末空格。
+            let declaration = declaration.lines().map(str::trim_end);
+            let declaration = declaration.flat_map(|line| [line, "\n"]).collect();
             self.found.insert(T::ident(&self.config), declaration);
         }
     }
