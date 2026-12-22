@@ -64,7 +64,12 @@ fn main() {
             tauri::async_runtime::spawn(async move {
                 let _ = handle.state::<Desk>().app(Space::Local).await;
             });
-            window.build()?;
+            let window = window.build()?;
+            // Windows 的任务栏在窗口出现时取一次图标。这时 WebView2 还在启动，窗口可能来不及回答，
+            // 任务栏上就一直是通用图标。启动好之后再设一次，任务栏会重新取。
+            if let Some(icon) = app.default_window_icon() {
+                window.set_icon(icon.clone())?;
+            }
             Ok(())
         })
         .build(tauri::generate_context!())
