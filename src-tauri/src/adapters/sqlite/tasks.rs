@@ -82,8 +82,8 @@ impl ProjectStore {
             if current.revision != *seen || current.project_id != edit.project_id {
                 return Err(StoreError::Stale);
             }
-            let same = (&current.worktree_id, &current.name, &current.spec)
-                == (&edit.worktree_id, &edit.name, &edit.spec);
+            let same = (&current.worktree_id, &current.name, current.spec.as_ref())
+                == (&edit.worktree_id, &edit.name, Ok(&edit.spec));
             if !same {
                 tx.execute(
                     "UPDATE tasks SET worktree_id = ?2, name = ?3, spec_json = ?4,
@@ -244,6 +244,7 @@ fn written(spec: &TaskSpec) -> String {
     serde_json::to_string(spec).expect("任务模板总能序列化")
 }
 
+/// 一条任务的内容不能使用时，不影响读取其余任务和项目。
 fn task_from_row(row: &Row<'_>) -> rusqlite::Result<Task> {
     let spec: String = row.get(4)?;
     Ok(Task {
@@ -251,7 +252,7 @@ fn task_from_row(row: &Row<'_>) -> rusqlite::Result<Task> {
         project_id: ProjectId::from(row.get::<_, String>(1)?),
         worktree_id: row.get::<_, Option<String>>(2)?.map(WorktreeId::from),
         name: row.get(3)?,
-        spec: serde_json::from_str(&spec).map_err(|_| unknown_value("spec_json"))?,
+        spec: TaskSpec::read(&spec),
         revision: row.get(5)?,
     })
 }
@@ -272,7 +273,8 @@ fn run_from_row(row: &Row<'_>) -> rusqlite::Result<RunRecord> {
             (Some(ended_ms), Some(outcome)) => Some(RunEnd {
                 ended_ms,
                 outcome: Outcome::parse(&outcome).ok_or_else(|| unknown_value("outcome"))?,
-                exit_code: row.get(10)?,
+                // Windows 的退出码是 32 位无符号数，两种写法指的是同一个值。
+                exit_code: row.get::<_, Option<i64>>(10)?.map(|code| code as i32),
                 error: row
                     .get::<_, Option<String>>(11)?
                     .and_then(|name| ErrorCode::from_name(&name)),

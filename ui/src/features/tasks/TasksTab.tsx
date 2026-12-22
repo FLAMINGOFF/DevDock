@@ -2,9 +2,11 @@ import { useState } from 'react'
 import { type ProjectPlace, useNavigation } from '../../app/navigation'
 import { useTasks } from '../../bridge/space'
 import type {
+  BrokenSpec,
   ProjectView,
   TaskBoard,
   TaskDraft,
+  TaskSpec,
   TaskSuggestion,
   TaskView,
   WorktreeView,
@@ -34,22 +36,29 @@ export function TasksTab({ view, tree, place }: Props) {
   return <Problem failure={board.error} retry={() => void board.refetch()} />
 }
 
+interface Editing {
+  draft: TaskDraft
+  broken: BrokenSpec | null
+}
+
 function Board({ board, view, tree, place }: Props & { board: TaskBoard }) {
   const { tasks, suggestions, scripts } = board
-  const [draft, setDraft] = useState<TaskDraft | null>(null)
-  const blank: TaskDraft = {
-    seen: null,
-    projectId: view.project.id,
-    worktreeId: tree?.id ?? null,
-    name: '',
-    spec: BLANK,
+  const [editing, setEditing] = useState<Editing | null>(null)
+  /** 新任务绑定正在查看的工作树。 */
+  const add = (name: string, spec: TaskSpec) => {
+    const draft = { seen: null, projectId: view.project.id, worktreeId: tree?.id ?? null }
+    setEditing({ draft: { ...draft, name, spec }, broken: null })
+  }
+  const edit = ({ id, revision, projectId, worktreeId, name, spec, broken }: TaskView) => {
+    const draft = { seen: { id, revision }, projectId, worktreeId, name, spec: spec ?? BLANK }
+    setEditing({ draft, broken })
   }
   const selected = currentTask(tasks, view, tree, place)
   return (
     <>
       <div className="line">
         <p className="cap">每次运行都由你核对后启动。DevDock 只停止自己启动的程序。</p>
-        <Button icon="plus" onClick={() => setDraft(blank)}>
+        <Button icon="plus" onClick={() => add('', BLANK)}>
           新建任务
         </Button>
       </div>
@@ -68,12 +77,9 @@ function Board({ board, view, tree, place }: Props & { board: TaskBoard }) {
           <TaskSheet
             key={selected.id}
             task={selected}
-            onEdit={() => {
-              const { id, revision } = selected
-              setDraft({ ...selected, seen: { id, revision } })
-            }}
+            onEdit={() => edit(selected)}
             // 复制到正在查看的工作树，这样同一条命令可以在两处各运行一份。
-            onCopy={() => setDraft({ ...blank, name: selected.name, spec: selected.spec })}
+            onCopy={() => selected.spec && add(selected.name, selected.spec)}
           />
         </div>
       ) : (
@@ -81,19 +87,11 @@ function Board({ board, view, tree, place }: Props & { board: TaskBoard }) {
           还没有任务。任务是一个程序加上它的参数，例如构建、测试，或者一个本地服务。
         </p>
       )}
-      <Suggestions
-        items={suggestions}
-        onAdd={({ name, spec }) => setDraft({ ...blank, name, spec })}
-      />
+      <Suggestions items={suggestions} onAdd={({ name, spec }) => add(name, spec)} />
       <Scripts names={scripts} />
-      {draft && <TaskEditor view={view} draft={plain(draft)} onClose={() => setDraft(null)} />}
+      {editing && <TaskEditor view={view} {...editing} onClose={() => setEditing(null)} />}
     </>
   )
-}
-
-/** 只留下命令需要的内容。 */
-function plain({ seen, projectId, worktreeId, name, spec }: TaskDraft): TaskDraft {
-  return { seen, projectId, worktreeId, name, spec }
 }
 
 /** 按绑定的目录分组，正在查看的目录排在最前面。 */
@@ -122,7 +120,7 @@ function Group(props: { directory: string | null; tasks: TaskView[]; selected: s
           aria-pressed={task.id === selected}
           onClick={() => choose({ taskId: task.id })}
         >
-          <Icon name={task.spec.kind === 'service' ? 'terminal' : 'play'} />
+          <Icon name={task.spec?.kind === 'service' ? 'terminal' : 'play'} />
           <span className="grow">
             <b>{task.name}</b>
             <span className="cap facts">
@@ -147,6 +145,7 @@ function LastRun({ task }: { task: TaskView }) {
       </>
     )
   }
+  if (task.broken) return <Tag tone="warn">需要修复</Tag>
   const last = history[0]
   if (!last) return <span>还没有运行过</span>
   const { label, tone } = endState(last.end)

@@ -29,11 +29,21 @@ pub struct Task {
     /// 为空代表项目根目录。
     pub worktree_id: Option<WorktreeId>,
     pub name: String,
-    pub spec: TaskSpec,
+    /// 内容不能使用时，任务照样列出，但只能修复或删除。
+    pub spec: Result<TaskSpec, BrokenSpec>,
     pub revision: u32,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+/// 保存过、但现在不能使用的模板，例如来自早期的草案。用户保存新的内容之前，原文一直留在数据库里。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct BrokenSpec {
+    pub reason: String,
+    /// 原文，供用户照着重新填写。
+    pub stored: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct TaskSpec {
     pub v: u32,
@@ -102,10 +112,26 @@ impl TaskSpec {
         }
     }
 
+    /// 读出保存过的模板。不认识的内容不去猜它的意思，说明原因后交给用户。
+    pub fn read(stored: &str) -> Result<Self, BrokenSpec> {
+        let value: Value = serde_json::from_str(stored).unwrap_or_default();
+        let found = match value.get("v").and_then(Value::as_u64) {
+            Some(version) if version != u64::from(VERSION) => Err(unsupported(version)),
+            _ => serde_json::from_value::<Self>(value)
+                .map_err(|_| "保存的内容不是 DevDock 认识的任务格式。".to_owned()),
+        };
+        found
+            .and_then(|spec| spec.check().map(|()| spec))
+            .map_err(|reason| BrokenSpec {
+                reason,
+                stored: stored.to_owned(),
+            })
+    }
+
     /// 检查模板自身是否完整。目录、程序是否存在要到预览时才知道。
     pub fn check(&self) -> Result<(), String> {
         if self.v != VERSION {
-            return Err(format!("不支持的任务格式版本：{}。", self.v));
+            return Err(unsupported(self.v.into()));
         }
         match &self.program {
             Program::Worktree { path } => check_relative(path, "程序位置")?,
@@ -177,6 +203,10 @@ impl TaskSpec {
         }
         line
     }
+}
+
+fn unsupported(version: u64) -> String {
+    format!("不支持的任务格式版本：{version}。")
 }
 
 fn quoted(text: &str) -> String {
@@ -338,6 +368,29 @@ mod tests {
         let mut value = serde_json::to_value(harbor()).unwrap();
         value["ready"]["host"] = "example.com".into();
         assert!(serde_json::from_value::<TaskSpec>(value).is_err());
+    }
+
+    #[test]
+    fn stored_content_is_either_usable_or_explained() {
+        let stored = serde_json::to_string(&harbor()).unwrap();
+        assert_eq!(TaskSpec::read(&stored), Ok(harbor()));
+        let mut later = harbor();
+        later.v = 2;
+        let mut unsafe_place = harbor();
+        unsafe_place.cwd = "../elsewhere".into();
+        let written = |spec: &TaskSpec| serde_json::to_string(spec).unwrap();
+        for (stored, hint) in [
+            ("{}".to_owned(), "任务格式"),
+            (r#"{"command":"go test"}"#.to_owned(), "任务格式"),
+            // 以后的版本即使字段都认识，含义也可能不同。
+            (written(&later), "版本：2"),
+            (r#"{"v":3,"steps":[]}"#.to_owned(), "版本：3"),
+            (written(&unsafe_place), "工作目录"),
+        ] {
+            let broken = TaskSpec::read(&stored).unwrap_err();
+            assert!(broken.reason.contains(hint), "{broken:?}");
+            assert_eq!(broken.stored, stored);
+        }
     }
 
     #[test]

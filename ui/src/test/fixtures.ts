@@ -158,6 +158,7 @@ export function task(change: Partial<TaskView> = {}): TaskView {
       port: 8080,
       ready: { type: 'http', path: '/health', status: 200, timeoutMs: 15_000 },
     },
+    broken: null,
     revision: 1,
     command: '.\\bin\\harbor.exe demo -listen 127.0.0.1:8080',
     directory: 'D:\\work\\Harbor',

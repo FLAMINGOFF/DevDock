@@ -21,7 +21,7 @@ use crate::adapters::sqlite::{NewRun, StoreError};
 use crate::domain::ids::{PlanId, RunId, TaskId};
 use crate::domain::location::PathKey;
 use crate::domain::run::{Outcome, RunEnd};
-use crate::domain::task::{Program, Ready, Task, TaskKind};
+use crate::domain::task::{Program, Ready, Task, TaskKind, TaskSpec};
 use crate::error::{AppError, AppResult, ErrorCode};
 
 /// 预览在这段时间内有效。
@@ -162,7 +162,8 @@ impl App {
         port: Option<u16>,
     ) -> AppResult<RunPreview> {
         let task = self.store.task(task).await?;
-        let port = self.requested_port(&task, port)?;
+        let spec = usable(&task)?;
+        let port = requested_port(spec, port)?;
         let catalog = self.store.catalog().await?;
         let (key, directory) = catalog
             .directory(&task.project_id, task.worktree_id.as_ref())
@@ -176,7 +177,7 @@ impl App {
             blocker.get_or_insert_with(|| missing.clone());
         }
         if let (None, Some(port)) = (&blocker, port) {
-            blocker = self.port_conflict(&task, port).await?;
+            blocker = self.port_conflict(spec, port).await?;
         }
         let resolved = resolved.ok();
         let familiar = resolved.as_ref().is_some_and(|resolved| {
@@ -184,7 +185,7 @@ impl App {
             let known = plans.confirmed.get(&task.id);
             known.is_some_and(|known| known.same_request(resolved))
         });
-        let shown_cwd = match &task.spec.cwd[..] {
+        let shown_cwd = match &spec.cwd[..] {
             "." => key.as_path().to_path_buf(),
             cwd => within(key.as_path(), cwd),
         };
@@ -192,7 +193,7 @@ impl App {
             plan_id: None,
             name: task.name.clone(),
             revision: task.revision,
-            kind: task.spec.kind,
+            kind: spec.kind,
             directory: directory.to_owned(),
             cwd: resolved
                 .as_ref()
@@ -203,17 +204,17 @@ impl App {
                 path: resolved.program.to_string_lossy().into_owned(),
                 modified_ms: resolved.stamp.modified_ms,
             }),
-            args: task.spec.arguments(port),
-            command: task.spec.command_line(port),
+            args: spec.arguments(port),
+            command: spec.command_line(port),
             environment: environment_names(),
             port: port.map(|number| PortPlan {
                 number,
-                adjustable: task.spec.maps_port(),
+                adjustable: spec.maps_port(),
             }),
-            ready: task.spec.ready.clone(),
+            ready: spec.ready.clone(),
             familiar,
             blocker,
-            task_id: task.id,
+            task_id: task.id.clone(),
         };
         let (None, Some(resolved)) = (&preview.blocker, resolved) else {
             return Ok(preview);
@@ -222,18 +223,6 @@ impl App {
             plan_id: Some(self.remember_plan(holder, &preview.task_id, resolved)),
             ..preview
         })
-    }
-
-    fn requested_port(&self, task: &Task, port: Option<u16>) -> AppResult<Option<u16>> {
-        match port {
-            None => Ok(task.spec.port),
-            port if port == task.spec.port => Ok(port),
-            Some(0) => Err(AppError::invalid("端口需要在 1 到 65535 之间。")),
-            Some(_) if !task.spec.maps_port() => Err(AppError::invalid(
-                "这个任务的参数里没有写明端口的位置，请编辑任务来换端口。",
-            )),
-            port => Ok(port),
-        }
     }
 
     fn remember_plan(&self, holder: &str, task: &TaskId, resolved: Resolved) -> PlanId {
@@ -278,6 +267,7 @@ impl App {
             return Ok(run.view());
         }
         let task = self.store.task(&task_id).await?;
+        let spec = usable(&task)?;
         if self.resolve(&task, planned.port).await? != Ok(planned.clone()) {
             self.runs.plans.lock().unwrap().pending.remove(plan);
             return Err(plan_changed(
@@ -285,11 +275,11 @@ impl App {
             ));
         }
         if let Some(port) = planned.port
-            && let Some(conflict) = self.port_conflict(&task, port).await?
+            && let Some(conflict) = self.port_conflict(spec, port).await?
         {
             return Err(port_busy(&conflict));
         }
-        let view = self.launch(&task, &planned).await?;
+        let view = self.launch(&task, spec, &planned).await?;
         let mut plans = self.runs.plans.lock().unwrap();
         if let Some(plan) = plans.pending.get_mut(plan) {
             plan.used = Some(view.id.clone());
@@ -298,7 +288,12 @@ impl App {
         Ok(view)
     }
 
-    async fn launch(self: &Arc<Self>, task: &Task, planned: &Resolved) -> AppResult<RunView> {
+    async fn launch(
+        self: &Arc<Self>,
+        task: &Task,
+        spec: &TaskSpec,
+        planned: &Resolved,
+    ) -> AppResult<RunView> {
         self.save_ends().await?;
         let id = RunId::new();
         let record = self
@@ -332,7 +327,7 @@ impl App {
         .unwrap_or_else(|error| Err(LaunchError::Create(std::io::Error::other(error))));
         match launched {
             Ok(launched) => {
-                let run = self.supervise(record, &task.spec, port, launched);
+                let run = self.supervise(record, spec, port, launched);
                 self.tasks_changed(&task.project_id);
                 Ok(run.view())
             }
@@ -356,16 +351,17 @@ impl App {
         task: &Task,
         port: Option<u16>,
     ) -> AppResult<Result<Resolved, Blocker>> {
+        let spec = usable(task)?;
         let catalog = self.store.catalog().await?;
         let (key, _) = catalog
             .directory(&task.project_id, task.worktree_id.as_ref())
             .ok_or_else(|| AppError::not_found("任务目录"))?;
         let dir = verify_in_roots(&catalog.roots, key).await?;
-        let cwd = match &task.spec.cwd[..] {
+        let cwd = match &spec.cwd[..] {
             "." => dir.clone(),
             cwd => file_in(dir.clone(), cwd).await?,
         };
-        let located = match &task.spec.program {
+        let located = match &spec.program {
             Program::Worktree { path } => located_in(dir, path).await?,
             Program::Tool { name } => self.confirmed_tool(name).await?,
         };
@@ -390,7 +386,7 @@ impl App {
             cwd,
             program,
             stamp,
-            args: task.spec.arguments(port),
+            args: spec.arguments(port),
             port,
         }))
     }
@@ -411,9 +407,9 @@ impl App {
     }
 
     /// 端口现在能不能用。这只是预检，最终以程序实际监听的结果为准。
-    async fn port_conflict(&self, task: &Task, port: u16) -> AppResult<Option<Blocker>> {
+    async fn port_conflict(&self, spec: &TaskSpec, port: u16) -> AppResult<Option<Blocker>> {
         let runs = Arc::clone(&self.runs);
-        let adjustable = task.spec.maps_port();
+        let adjustable = spec.maps_port();
         blocking(move || {
             Ok::<_, AppError>(runs.occupant(port).map(|occupant| {
                 Blocker::PortBusy {
@@ -473,6 +469,28 @@ impl Runs {
             }
             _ => None,
         }
+    }
+}
+
+/// 内容不能识别的任务既不预览也不启动。
+fn usable(task: &Task) -> AppResult<&TaskSpec> {
+    task.spec.as_ref().map_err(|broken| {
+        AppError::invalid(format!(
+            "这个任务需要先修复才能运行。{}编辑并保存一次即可。",
+            broken.reason
+        ))
+    })
+}
+
+fn requested_port(spec: &TaskSpec, port: Option<u16>) -> AppResult<Option<u16>> {
+    match port {
+        None => Ok(spec.port),
+        port if port == spec.port => Ok(port),
+        Some(0) => Err(AppError::invalid("端口需要在 1 到 65535 之间。")),
+        Some(_) if !spec.maps_port() => Err(AppError::invalid(
+            "这个任务的参数里没有写明端口的位置，请编辑任务来换端口。",
+        )),
+        port => Ok(port),
     }
 }
 

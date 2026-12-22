@@ -2,7 +2,15 @@ import { keepPreviousData, useMutation, useQuery } from '@tanstack/react-query'
 import { type ReactNode, useEffect, useState } from 'react'
 import { useNotice } from '../../app/notice'
 import { useSpace } from '../../bridge/space'
-import type { Blocker, Occupant, PlanId, Ready, RunPreview, TaskView } from '../../bridge/types'
+import type {
+  Blocker,
+  Occupant,
+  PlanId,
+  Ready,
+  RunPreview,
+  TaskSpec,
+  TaskView,
+} from '../../bridge/types'
 import { Button } from '../../components/Button'
 import { Loading, Time } from '../../components/bits'
 import { Dialog } from '../../components/Dialog'
@@ -12,6 +20,7 @@ import { Problem } from '../../components/Problem'
 
 interface Props {
   task: TaskView
+  spec: TaskSpec
   onEdit: () => void
   onClose: () => void
 }
@@ -21,7 +30,7 @@ interface Props {
  *
  * 每次打开都重新解析。确认只对显示的内容有效，之后有变化会要求重新核对。
  */
-export function RunDialog({ task, onEdit, onClose }: Props) {
+export function RunDialog({ task, spec, onEdit, onClose }: Props) {
   const { space, api } = useSpace()
   const { say } = useNotice()
   // 只为这一次换的端口，不改动任务。
@@ -48,8 +57,8 @@ export function RunDialog({ task, onEdit, onClose }: Props) {
   }
   const planId = data?.planId
   const typing = typed !== null && typed !== String(data?.port?.number)
-  const { program } = task.spec
-  const verb = task.spec.kind === 'service' ? '启动' : '运行'
+  const { program } = spec
+  const verb = spec.kind === 'service' ? '启动' : '运行'
   return (
     <Dialog
       title={`${verb}「${task.name}」？`}

@@ -400,7 +400,7 @@ async fn r1_a_taken_port_is_explained_and_left_alone() {
     harbor.stop(&run.id).await;
     assert!(answers(local(port)), "外部程序应继续运行");
     // 换端口只对那一次有效。
-    assert_eq!(harbor.view(&task).await.spec.port, Some(port));
+    assert_eq!(harbor.view(&task).await.spec.unwrap().port, Some(port));
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -757,7 +757,7 @@ async fn a_running_service_keeps_the_check_it_started_with() {
     tokio::time::sleep(Duration::from_secs(4)).await;
     let view = harbor.view(&id).await;
     assert_eq!(view.revision, 2);
-    assert_eq!(view.spec.ready.as_ref(), Some(&changed));
+    assert_eq!(view.spec.unwrap().ready.as_ref(), Some(&changed));
     let still = view.run.unwrap();
     assert_eq!((&still.ready, still.revision), (&started_with, 1));
     assert_eq!((still.phase, still.port), (Phase::Ready, Some(port)));
@@ -925,7 +925,8 @@ async fn sample_tasks_run_and_meet_on_the_same_port() {
     let [fast, slow, test] = &board.tasks[..] else {
         unreachable!()
     };
-    assert_eq!(fast.spec.port, slow.spec.port);
+    let port = |task: &TaskView| task.spec.as_ref().unwrap().port;
+    assert_eq!(port(fast), port(slow));
 
     // 样例的端口在测试机器上可能有别的用途，所以换一个。
     let port = free_port();

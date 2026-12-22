@@ -59,6 +59,15 @@ material: string | null, file: string | null, taskId: TaskId | null,
  */
 task: string | null, head: Oid | null, note: string, savedMs: number, };
 
+/**
+ * 保存过、但现在不能使用的模板，例如来自早期的草案。用户保存新的内容之前，原文一直留在数据库里。
+ */
+export type BrokenSpec = { reason: string,
+/**
+ * 原文，供用户照着重新填写。
+ */
+stored: string, };
+
 export type Change = { "kind": "catalog" } | { "kind": "project", projectId: ProjectId, } | { "kind": "worktree", projectId: ProjectId, worktreeId: WorktreeId, } | { "kind": "tasks", projectId: ProjectId, } | { "kind": "scan", rootId: RootId, running: boolean, };
 
 export type ChangeKind = "modified" | "typeChanged" | "added" | "deleted" | "renamed" | "copied";
@@ -632,7 +641,11 @@ export type TaskSuggestion = { name: string,
  */
 evidence: string, command: string, spec: TaskSpec, };
 
-export type TaskView = { id: TaskId, projectId: ProjectId, worktreeId: WorktreeId | null, name: string, spec: TaskSpec, revision: number,
+export type TaskView = { id: TaskId, projectId: ProjectId, worktreeId: WorktreeId | null, name: string,
+/**
+ * 内容不能识别时为空，原因见 `broken`。修复之前不能运行。
+ */
+spec: TaskSpec | null, broken: BrokenSpec | null, revision: number,
 /**
  * 使用默认端口时的命令，只用于显示。
  */

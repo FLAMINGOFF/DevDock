@@ -385,6 +385,69 @@ test('正常结束却没有写出任何内容，和还没有输出不是一回�
   expect(await screen.findByText('没有输出')).toBeVisible()
 })
 
+test('不能识别的旧任务照样列出，重新填写之前不能运行', async () => {
+  const reason = '保存的内容缺少程序。'
+  const broken = task({
+    id: 'draft',
+    name: '早期草案',
+    spec: null,
+    broken: { reason, stored: '{"command":"make run"}' },
+    command: '',
+    history: [past()],
+  })
+  const desk = withTasks(broken, task())
+  desk.on('save_task', ({ draft }) => {
+    desk.board.tasks = [task({ id: 'draft', name: draft.name, spec: draft.spec, revision: 2 })]
+    void desk.tell({ kind: 'tasks', projectId: 'harbor' })
+    return 'draft'
+  })
+  const user = await open(desk)
+  const entry = await screen.findByRole('button', { name: /^早期草案/ })
+  expect(entry).toHaveTextContent('需要修复')
+  expect(screen.getByRole('button', { name: /^启动演示/ })).toHaveTextContent('还没有运行过')
+  const sheet = within(screen.getByRole('region', { name: '早期草案' }))
+  expect(sheet.getByRole('alert')).toHaveTextContent(
+    '保存的内容缺少程序。重新填写并保存之后才能运行，在那之前原来的内容会一直保留。',
+  )
+  expect(sheet.queryByRole('button', { name: /^(启动|运行)…$/ })).toBeNull()
+  expect(sheet.queryByRole('button', { name: '复制任务' })).toBeNull()
+  expect(sheet.getByText('最近 1 次运行')).toBeVisible()
+  await user.click(sheet.getByText('原来保存的内容'))
+  expect(sheet.getByText('{"command":"make run"}')).toBeVisible()
+
+  await user.click(sheet.getByRole('button', { name: '重新填写…' }))
+  const dialog = within(screen.getByRole('dialog', { name: '编辑任务' }))
+  // 填写时可以照着原文，名称不用重写。
+  expect(dialog.getByText('{"command":"make run"}')).toBeVisible()
+  expect(dialog.getByLabelText('名称')).toHaveValue('早期草案')
+  expect(dialog.getByRole('button', { name: '保存' })).toBeDisabled()
+  await user.type(dialog.getByLabelText('程序位置'), 'bin/run.exe')
+  await user.click(dialog.getByRole('button', { name: '保存' }))
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  expect(desk.got('save_task')[0].draft).toMatchObject({
+    seen: { id: 'draft', revision: 1 },
+    name: '早期草案',
+    spec: { program: { origin: 'worktree', path: 'bin/run.exe' } },
+  })
+  expect(await sheet.findByRole('button', { name: /^(启动|运行)…$/ })).toBeEnabled()
+  expect(sheet.queryByRole('alert')).toBeNull()
+})
+
+test('不能识别的旧任务可以直接删除', async () => {
+  const desk = withTasks(
+    task({ name: '早期草案', spec: null, broken: { reason: '没有内容。', stored: '{}' } }),
+  )
+  desk.on('delete_task', () => {
+    desk.board.tasks = []
+    void desk.tell({ kind: 'tasks', projectId: 'harbor' })
+  })
+  const user = await open(desk)
+  await user.click(await screen.findByRole('button', { name: '删除任务' }))
+  await user.click(screen.getByRole('button', { name: '删除' }))
+  expect(await screen.findByText(/^还没有任务。/)).toBeVisible()
+  expect(desk.got('delete_task')).toEqual([{ space: 'local', taskId: 'demo' }])
+})
+
 test('保存、启动、删除的途中关掉对话框，迟到的结果不再改变选择', async () => {
   const desk = withTasks(task(), task({ id: 'other', name: '别的任务' }))
   const saving = Promise.withResolvers<string>()

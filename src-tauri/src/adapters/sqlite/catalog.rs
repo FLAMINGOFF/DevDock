@@ -2,6 +2,7 @@
 
 use rusqlite::{OptionalExtension, Row, Transaction, params};
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use ts_rs::TS;
 
 use super::{
@@ -858,10 +859,17 @@ fn project_from_row(row: &Row<'_>) -> rusqlite::Result<Project> {
         name: row.get(4)?,
         pinned: row.get(5)?,
         last_opened_ms: row.get(6)?,
-        markers: serde_json::from_str(&markers).map_err(|_| unknown_value("markers_json"))?,
+        markers: known_markers(&markers),
         git_access: GitAccess::parse(&access).ok_or_else(|| unknown_value("git_access"))?,
         hidden: row.get(9)?,
     })
+}
+
+/// 不认识的标记可能由别的版本写下。它们只用来说明技术栈，跳过之后不影响其他内容，重扫时会更新。
+fn known_markers(stored: &str) -> Vec<Marker> {
+    let found: Vec<Value> = serde_json::from_str(stored).unwrap_or_default();
+    let known = found.into_iter().map(serde_json::from_value);
+    known.filter_map(Result::ok).collect()
 }
 
 fn worktree_from_row(row: &Row<'_>) -> rusqlite::Result<Worktree> {

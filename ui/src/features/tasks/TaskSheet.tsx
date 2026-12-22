@@ -3,7 +3,14 @@ import { type ReactNode, useState } from 'react'
 import { useNavigation } from '../../app/navigation'
 import { useNotice } from '../../app/notice'
 import { useSpace } from '../../bridge/space'
-import type { PortSignal, RunId, RunSummary, RunView, TaskView } from '../../bridge/types'
+import type {
+  BrokenSpec,
+  PortSignal,
+  RunId,
+  RunSummary,
+  RunView,
+  TaskView,
+} from '../../bridge/types'
 import { Button, IconButton } from '../../components/Button'
 import { Tag, Time, type Tone } from '../../components/bits'
 import { Dialog } from '../../components/Dialog'
@@ -14,6 +21,7 @@ import { useOutput } from './follow'
 import { elapsed, endReason, endState, KINDS, runState } from './labels'
 import { RunDialog } from './RunDialog'
 import { RunLog } from './RunLog'
+import { Stored } from './TaskEditor'
 
 interface Props {
   task: TaskView
@@ -23,19 +31,19 @@ interface Props {
 
 /** 一个任务：命令、当前状态、输出和最近的运行。 */
 export function TaskSheet({ task, onEdit, onCopy }: Props) {
-  const { run, spec } = task
+  const { run, spec, broken } = task
   const output = useOutput(run?.id ?? null)
   const [dialog, setDialog] = useState<'run' | 'delete' | null>(null)
   // 运行期间显示的都是启动时的内容，任务可能已经改过。
   const active = run && run.phase !== 'ended' ? run : null
-  const kind = active?.kind ?? spec.kind
+  const kind = active?.kind ?? spec?.kind
   return (
     <section className="sheet" aria-label={task.name}>
       <div className="line">
         <h2>{task.name}</h2>
         <div className="bar">
           <IconButton label="编辑任务" icon="edit" onClick={onEdit} />
-          <IconButton label="复制任务" icon="copy" onClick={onCopy} />
+          {spec && <IconButton label="复制任务" icon="copy" onClick={onCopy} />}
           <IconButton
             label="删除任务"
             icon="trash"
@@ -44,28 +52,32 @@ export function TaskSheet({ task, onEdit, onCopy }: Props) {
           />
         </div>
       </div>
-      <pre className="command">{(active ?? task).command}</pre>
+      {(active || spec) && <pre className="command">{(active ?? task).command}</pre>}
       <p className="cap facts">
-        <span>{KINDS[kind]}</span>
+        {kind && <span>{KINDS[kind]}</span>}
         <code>{(active ?? task).directory}</code>
       </p>
+      {broken && <Broken broken={broken} onEdit={onEdit} />}
       {active ? (
         <Running run={active} changed={active.revision !== task.revision} />
       ) : (
         <>
           <LastResult task={task} />
-          <div className="bar">
-            <Button kind="primary" icon="play" onClick={() => setDialog('run')}>
-              {spec.kind === 'service' ? '启动…' : '运行…'}
-            </Button>
-          </div>
+          {spec && (
+            <div className="bar">
+              <Button kind="primary" icon="play" onClick={() => setDialog('run')}>
+                {spec.kind === 'service' ? '启动…' : '运行…'}
+              </Button>
+            </div>
+          )}
         </>
       )}
       {run && <RunLog key={run.id} output={output} live={!run.end} />}
       <History runs={task.history} shown={run?.id ?? null} />
-      {dialog === 'run' && (
+      {dialog === 'run' && spec && (
         <RunDialog
           task={task}
+          spec={spec}
           onEdit={() => {
             setDialog(null)
             onEdit()
@@ -75,6 +87,24 @@ export function TaskSheet({ task, onEdit, onCopy }: Props) {
       )}
       {dialog === 'delete' && <DeleteTask task={task} onClose={() => setDialog(null)} />}
     </section>
+  )
+}
+
+/** 保存的内容不能识别，例如来自早期的草案。重新填写之前不能运行。 */
+function Broken({ broken, onEdit }: { broken: BrokenSpec; onEdit: () => void }) {
+  return (
+    <>
+      <div className="problem" role="alert">
+        <Icon name="warning" />
+        <p>{broken.reason}重新填写并保存之后才能运行，在那之前原来的内容会一直保留。</p>
+        <div className="bar">
+          <Button kind="primary" icon="edit" onClick={onEdit}>
+            重新填写…
+          </Button>
+        </div>
+      </div>
+      <Stored broken={broken} />
+    </>
   )
 }
 

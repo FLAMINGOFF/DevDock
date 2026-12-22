@@ -3,7 +3,7 @@ import { type ChangeEvent, useState } from 'react'
 import { useNavigation } from '../../app/navigation'
 import { useNotice } from '../../app/notice'
 import { useSpace } from '../../bridge/space'
-import type { ProjectView, TaskDraft } from '../../bridge/types'
+import type { BrokenSpec, ProjectView, TaskDraft } from '../../bridge/types'
 import { Dialog } from '../../components/Dialog'
 import { Icon } from '../../components/Icon'
 import { Problem } from '../../components/Problem'
@@ -13,11 +13,13 @@ import { KINDS } from './labels'
 interface Props {
   view: ProjectView
   draft: TaskDraft
+  /** 原来的内容不能识别，正在重新填写。 */
+  broken: BrokenSpec | null
   onClose: () => void
 }
 
 /** 新建或修改任务。保存不会运行任何东西。 */
-export function TaskEditor({ view, draft, onClose }: Props) {
+export function TaskEditor({ view, draft, broken, onClose }: Props) {
   const { api } = useSpace()
   const { choose } = useNavigation()
   const { say } = useNotice()
@@ -53,6 +55,7 @@ export function TaskEditor({ view, draft, onClose }: Props) {
       onConfirm={submit}
       onClose={onClose}
     >
+      {broken && <Stored broken={broken} open />}
       <label className="field">
         名称
         <input data-focus maxLength={80} placeholder="例如：运行测试" {...text('name')} />
@@ -193,5 +196,18 @@ export function TaskEditor({ view, draft, onClose }: Props) {
       </details>
       {save.error && <Problem failure={save.error} />}
     </Dialog>
+  )
+}
+
+/** 不能识别的原文，供用户照着重新填写。 */
+export function Stored({ broken, open }: { broken: BrokenSpec; open?: boolean }) {
+  return (
+    <details open={open}>
+      <summary>
+        <Icon name="arrow" />
+        原来保存的内容
+      </summary>
+      <pre className="command">{broken.stored}</pre>
+    </details>
   )
 }

@@ -16,7 +16,7 @@ use crate::domain::catalog::{Catalog, Project};
 use crate::domain::ids::{ProjectId, RunId, TaskId, WorktreeId};
 use crate::domain::marker::Marker;
 use crate::domain::run::{RunEnd, RunRecord};
-use crate::domain::task::{Program, Task, TaskKind, TaskSpec, check_name};
+use crate::domain::task::{BrokenSpec, Program, Task, TaskKind, TaskSpec, check_name};
 use crate::error::{AppError, AppResult, ErrorCode};
 
 /// 任务页里每个任务列出最近这么多次运行。
@@ -60,7 +60,9 @@ pub struct TaskView {
     pub project_id: ProjectId,
     pub worktree_id: Option<WorktreeId>,
     pub name: String,
-    pub spec: TaskSpec,
+    /// 内容不能识别时为空，原因见 `broken`。修复之前不能运行。
+    pub spec: Option<TaskSpec>,
+    pub broken: Option<BrokenSpec>,
     pub revision: u32,
     /// 使用默认端口时的命令，只用于显示。
     pub command: String,
@@ -125,16 +127,22 @@ impl App {
             let newest = history.first();
             !run.ended() || newest.is_none_or(|newest| newest.id == run.record.id)
         });
+        let (spec, broken) = match task.spec {
+            Ok(spec) => (Some(spec), None),
+            Err(broken) => (None, Some(broken)),
+        };
+        let command = spec.as_ref().map(|spec| spec.command_line(spec.port));
         TaskView {
             run: run.map(|run| run.view()),
             history,
-            command: task.spec.command_line(task.spec.port),
+            command: command.unwrap_or_default(),
             directory: directory.map_or_else(String::new, |(_, path)| path.to_owned()),
             id: task.id,
             project_id: task.project_id,
             worktree_id: task.worktree_id,
             name: task.name,
-            spec: task.spec,
+            spec,
+            broken,
             revision: task.revision,
         }
     }
@@ -229,10 +237,9 @@ fn suggestions(project: &Project, existing: &[Task]) -> Vec<TaskSuggestion> {
             }
         })
         .filter(|suggestion| {
-            existing.iter().all(|task| {
-                (&task.spec.program, &task.spec.args)
-                    != (&suggestion.spec.program, &suggestion.spec.args)
-            })
+            let wanted = &suggestion.spec;
+            let mut known = existing.iter().filter_map(|task| task.spec.as_ref().ok());
+            known.all(|spec| (&spec.program, &spec.args) != (&wanted.program, &wanted.args))
         })
         .collect()
 }
