@@ -93,6 +93,19 @@ public static class Look
         PostMessage(dialog, 0x111, (IntPtr)id, GetDlgItem(dialog, id));
     }
 
+    [DllImport("user32.dll")] static extern bool SetCursorPos(int x, int y);
+    [DllImport("user32.dll")] static extern void mouse_event(uint what, int x, int y, uint data, IntPtr extra);
+
+    /// A real click at a point of the screen.
+    public static void Click(int x, int y, bool right)
+    {
+        SetCursorPos(x, y);
+        Thread.Sleep(300);
+        mouse_event(right ? 0x08u : 0x02u, 0, 0, 0, IntPtr.Zero);
+        Thread.Sleep(50);
+        mouse_event(right ? 0x10u : 0x04u, 0, 0, 0, IntPtr.Zero);
+    }
+
     public static void Close(IntPtr window) { PostMessage(window, 0x10, IntPtr.Zero, IntPtr.Zero); }
 
     public static void Write(IntPtr window, string text) { SetText(window, 0x0C, IntPtr.Zero, text); }
@@ -121,6 +134,40 @@ public static class Look
     public static void SaveScreen(string path)
     {
         using (var image = Grab(Screen.PrimaryScreen.Bounds)) image.Save(path, ImageFormat.Png);
+    }
+
+    [DllImport("user32.dll", EntryPoint = "SendMessageW")]
+    static extern IntPtr SendMessage(IntPtr window, uint message, IntPtr w, IntPtr l);
+    [DllImport("user32.dll", EntryPoint = "GetClassLongPtrW")]
+    static extern IntPtr GetClassLongPtr(IntPtr window, int index);
+    static readonly System.Collections.Generic.List<Icon> used = new System.Collections.Generic.List<Icon>();
+
+    static string Size(IntPtr icon)
+    {
+        if (icon == IntPtr.Zero) return "none";
+        var copy = Icon.FromHandle(icon);
+        return copy.Width + "x" + copy.Height;
+    }
+
+    /// The icons that the window and its class offer.
+    public static void Icons(IntPtr window)
+    {
+        Console.WriteLine("icons of [" + Type(window) + "] " + Text(window));
+        for (var which = 0; which < 3; which++)
+            Console.WriteLine("  WM_GETICON " + which + " " + Size(SendMessage(window, 0x7F, (IntPtr)which, IntPtr.Zero)));
+        Console.WriteLine("  class " + Size(GetClassLongPtr(window, -14)) + ", small " + Size(GetClassLongPtr(window, -34)));
+    }
+
+    public static void SetIcon(IntPtr window, int which, string path, int size)
+    {
+        var icon = new Icon(path, size, size);
+        used.Add(icon);
+        SendMessage(window, 0x80, (IntPtr)which, icon.Handle);
+    }
+
+    public static void SaveArea(int x, int y, int width, int height, string path)
+    {
+        using (var image = Grab(new Rectangle(x, y, width, height))) image.Save(path, ImageFormat.Png);
     }
 
     /// Starts the program and reports every change of colour in its window.

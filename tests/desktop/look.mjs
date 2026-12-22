@@ -124,6 +124,7 @@ async function tour(prefix, light, full) {
     if (full) {
       await app.click('新建任务')
       await app.click('常驻服务')
+      await app.fill('端口', '8080')
       await app.click('用 HTTP 检查服务是否就绪')
       await shot('10-editor')
       await app.click('取消')
@@ -198,14 +199,10 @@ async function native() {
   const workspace = new Workspace()
   workspace.write('笔记 (旧)/想法.md', '# 想法\n')
   workspace.write('笔记 (旧)/图.png', 'x')
-  const choose = (title, id, path) =>
-    onWindow(
-      '#32770',
-      title,
-      `[Look]::Write([Look]::Child($window, ${id}), '${path}')
-[Look]::SaveScreen('${file(`native-${id}`)}')
-[Look]::Press($window, 1)`,
-    )
+  workspace.init('Harbor')
+  workspace.write('Harbor/src/app.txt', '一\n')
+  workspace.commit('Harbor', '第一版')
+  workspace.write('Harbor/src/app.txt', '二\n')
   const seen = (name, type, part) =>
     console.log(
       onWindow(
@@ -218,26 +215,162 @@ async function native() {
   try {
     app = await launch(workspace.data)
     await app.click('添加工作区')
-    choose('选择要管理的工作区', 1152, workspace.path)
+    await app.chooseFolder('选择要管理的工作区', workspace.path)
     await app.see('扫描结果')
+    tool(`[Look]::SaveScreen('${file('native-added')}')`)
+    flush()
     await app.click('把 笔记 (旧) 登记为项目')
     await app.click('笔记 (旧)')
     await app.click('在文件管理器中显示 图.png')
     seen('reveal', 'CabinetWClass', '笔记')
     await app.click('打开目录')
     seen('folder', 'CabinetWClass', '笔记')
+    await app.click('work')
+    await app.click('允许读取 Harbor 的 Git 状态')
+    await app.click('Harbor')
+    await app.click('本地改动')
+    await app.click('在文件管理器中显示 src/app.txt')
+    seen('nested', 'CabinetWClass', 'src')
     await app.click('设置')
     await app.click('指定其他编辑器…')
-    choose('选择编辑器程序', 1148, 'C:\\Windows\\System32\\notepad.exe')
+    onWindow(
+      '#32770',
+      '选择编辑器程序',
+      `[Look]::Write([Look]::Child($window, 1148), 'C:\\Windows\\System32\\notepad.exe')
+[Look]::SaveScreen('${file('native-program')}')
+[Look]::Press($window, 1)`,
+    )
     await app.see('notepad.exe')
     await app.click('笔记 (旧)')
     await app.click('想法.md')
     await app.see('# 想法')
     await app.run('document.querySelector(".preview .act").click()')
-    seen('editor', '', '想法.md')
+    seen('editor', '', '想法')
   } catch (error) {
     tool(`[Look]::SaveScreen('${file('native-error')}')`)
     throw error
+  } finally {
+    flush()
+    await app?.close()
+    await workspace.remove()
+  }
+}
+
+/** 任务栏用的是哪个图标。 */
+async function icons() {
+  theme(true)
+  const workspace = new Workspace()
+  const ico = join(import.meta.dirname, '../../src-tauri/icons/icon.ico')
+  let app
+  try {
+    app = await launch(workspace.data)
+    await sleep(5_000)
+    console.log(
+      tool(`
+function Shot($name) {
+  Start-Sleep -Milliseconds 2500
+  [Look]::SaveArea(700, 1032, 660, 48, '${folder}\\icons-' + $name + '-bar.png')
+  [Look]::Save($window, '${folder}\\icons-' + $name + '-window.png')
+}
+$window = [Look]::Find(${app.pid}, '', 'DevDock')
+[Look]::Icons($window)
+Shot '00-as-is'
+foreach ($size in 256, 16, 32, 48) {
+  [Look]::SetIcon($window, 0, '${ico}', $size)
+  Shot "10-small-$size"
+}
+foreach ($size in 256, 16, 32, 48) {
+  [Look]::SetIcon($window, 1, '${ico}', $size)
+  Shot "20-big-$size"
+}
+[Look]::Icons($window)
+$others = foreach ($program in 'charmap.exe', 'regedit.exe', 'C:\\Program Files\\7-Zip\\7zFM.exe') {
+  Start-Process $program -PassThru
+}
+Start-Sleep -Seconds 4
+foreach ($other in $others) { [Look]::Icons([Look]::Find($other.Id, '', '')) }
+Shot '30-others'
+$others | Stop-Process -Force -ErrorAction SilentlyContinue`),
+    )
+  } finally {
+    flush()
+    await app?.close()
+    await workspace.remove()
+  }
+}
+
+/** 在 `window` 里找到名称包含 `part` 的控件，在它的中央点一下。 */
+const CLICK = `
+Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+function Items($window) {
+  $root = [Windows.Automation.AutomationElement]::FromHandle($window)
+  $root.FindAll([Windows.Automation.TreeScope]::Descendants, [Windows.Automation.Condition]::TrueCondition)
+}
+function Names($window) {
+  Items $window | ForEach-Object { '  [' + $_.Current.ClassName + '] ' + $_.Current.Name + ' ' + $_.Current.BoundingRectangle }
+}
+function Click($window, $part, $right) {
+  $item = Items $window | Where-Object { $_.Current.Name -like "*$part*" -and -not $_.Current.BoundingRectangle.IsEmpty } | Select-Object -First 1
+  if (-not $item) { Names $window; throw "no $part" }
+  $at = $item.Current.BoundingRectangle
+  [Look]::Click([int]($at.X + $at.Width / 2), [int]($at.Y + $at.Height / 2), $right)
+}
+function Overflow() {
+  $flyout = [Look]::Find(0, 'TopLevelWindowForOverflowXamlIsland', '')
+  if ($flyout -eq [IntPtr]::Zero) {
+    Click ([Look]::Find(0, 'Shell_TrayWnd', '')) 'Hidden Icons' $false
+    Start-Sleep -Milliseconds 1500
+    $flyout = [Look]::Find(0, 'TopLevelWindowForOverflowXamlIsland', '')
+  }
+  $flyout
+}
+`
+
+/** 托盘图标：点一下回到窗口，右键菜单里退出。 */
+async function tray() {
+  theme(true)
+  const workspace = new Workspace()
+  let app
+  const hide = async () => {
+    app.requestClose()
+    await app.see('还有任务在运行')
+    await app.click('留在后台运行')
+    await until('窗口收起', () => !app.visible())
+    await sleep(1_500)
+  }
+  const look = (name, script) =>
+    console.log(
+      tool(`${CLICK}
+try {
+${script}
+} finally { [Look]::SaveScreen('${file(`tray-${name}`)}') }`),
+    )
+  try {
+    app = await launch(workspace.data)
+    await app.click('打开样例')
+    await app.click('HarborAPI')
+    await app.click('任务与服务')
+    await app.click('启动…')
+    await app.click('启动')
+    await app.see('已就绪')
+    await hide()
+    look('hidden', `Names ([Look]::Find(0, 'Shell_TrayWnd', ''))`)
+    look('overflow', `Names (Overflow)`)
+    look('click', `Click (Overflow) 'DevDock' $false; Start-Sleep -Milliseconds 1500`)
+    await until('点图标后窗口出现', () => app.visible())
+    await hide()
+    look(
+      'menu',
+      `Click (Overflow) 'DevDock' $true; Start-Sleep -Milliseconds 1500; Names ([Look]::Find(0, '#32768', ''))`,
+    )
+    look(
+      'quit',
+      `Click ([Look]::Find(0, '#32768', '')) '退出' $false; Start-Sleep -Milliseconds 1500`,
+    )
+    await app.see('还有任务在运行')
+    await app.click('停止并退出')
+    await app.exited()
+    console.log('从托盘菜单退出成功')
   } finally {
     flush()
     await app?.close()
@@ -282,7 +415,17 @@ foreach ($page in 1..9) {
   await sleep(10_000)
   tool(`[Look]::SaveScreen('${file('installed-later')}')`)
   flush()
-  console.log(readWindow(pid()))
+  console.log(tool(`[Look]::Icons([Look]::Find(${pid()}, '', 'DevDock'))`))
+  control(pid(), 'close')
+  await until('程序退出', () => pid() === 0)
+  const menu = join(process.env.APPDATA, 'Microsoft/Windows/Start Menu/Programs')
+  console.log(readdirSync(menu))
+  tool(`Start-Process '${join(menu, 'DevDock.lnk')}'`)
+  await until('从开始菜单启动', pid)
+  await until('首页', () => readWindow(pid()).includes('打开样例'), 90_000)
+  await sleep(5_000)
+  tool(`[Look]::SaveScreen('${file('from-menu')}')`)
+  flush()
   control(pid(), 'close')
   await until('程序退出', () => pid() === 0)
   const installed = join(process.env.LOCALAPPDATA, 'DevDock')
@@ -303,6 +446,8 @@ const built = join(import.meta.dirname, '../../src-tauri/target/debug')
 const modes = {
   wizard: () => step('安装向导', wizard),
   native: () => step('系统窗口', native),
+  tray: () => step('托盘', tray),
+  icons: () => step('图标', icons),
   light: () => step('浅色', () => tour('light', true, true)),
   dark: () => step('深色', () => tour('dark', false, false)),
   async startup() {

@@ -24,7 +24,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        mode: [startup, native, light, dark, demo]
+        mode: [native, light, icons, tray, demo]
     runs-on: windows-latest
     timeout-minutes: 15
     steps:
