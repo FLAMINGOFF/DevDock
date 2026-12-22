@@ -13,6 +13,11 @@ concurrency:
   group: look-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  CARGO_TERM_COLOR: never
+  RUST_VERSION: 1.97.0
+  NODE_VERSION: 22
+
 jobs:
   look:
     name: 界面截图 · ${{ matrix.mode }}
@@ -21,27 +26,48 @@ jobs:
       matrix:
         include:
           - { mode: reveal-1, run: 'look-reveal.ps1 -Offset 0' }
-          - { mode: reveal-2, run: 'look-reveal.ps1 -Offset 2' }
-          - { mode: folder-1, run: 'look-folder.ps1 -Offset 0' }
-          - { mode: folder-2, run: 'look-folder.ps1 -Offset 0' }
-          - { mode: folder-3, run: 'look-folder.ps1 -Offset 1' }
-          - { mode: folder-4, run: 'look-folder.ps1 -Offset 3' }
-          - { mode: reveal-shell, run: '' }
+          - { mode: reveal-2, run: 'look-reveal.ps1 -Offset 1' }
+          - { mode: reveal-3, run: 'look-reveal.ps1 -Offset 2' }
+          - { mode: folder-1, run: 'look-folder.ps1' }
+          - { mode: folder-2, run: 'look-folder.ps1' }
     runs-on: windows-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
       - run: New-Item -ItemType Directory C:\dev
-      - if: matrix.run != ''
-        run: powershell -NoProfile -ExecutionPolicy Bypass -File tests/desktop/${{ matrix.run }}
-      # 由资源管理器启动，权限与用户双击打开的程序相同。
-      - if: matrix.run == ''
-        run: |
-          Copy-Item tests/desktop/look* C:\dev
-          @'
-          powershell -NoProfile -ExecutionPolicy Bypass -File C:\dev\look-reveal.ps1 > C:\dev\out.txt 2>&1
-          echo done > C:\dev\done.txt
-          '@ | Set-Content -Encoding ascii C:\dev\run.cmd
-          explorer.exe C:\dev\run.cmd
-          foreach ($_ in 1..600) { if (Test-Path C:\dev\done.txt) { break }; Start-Sleep -Seconds 1 }
-          Get-Content C:\dev\out.txt
+      - run: powershell -NoProfile -ExecutionPolicy Bypass -File tests/desktop/${{ matrix.run }}
+
+  repeat:
+    name: 界面截图 · ${{ matrix.mode }}
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [repeat-1, repeat-2]
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+      - run: |
+          rustup toolchain install ${{ env.RUST_VERSION }} --profile minimal
+          rustup default ${{ env.RUST_VERSION }}
+      - run: npm ci
+      - run: node node_modules/@tauri-apps/cli/tauri.js build --debug --no-bundle
+      - run: cargo build --locked --manifest-path src-tauri/Cargo.toml --example scan --bin harbor-demo
+      - run: |
+          .github/webdriver.ps1
+          New-Item -ItemType Directory C:\dev
+      - run: |
+          $failed = 0
+          foreach ($round in 1..5) {
+            node --test --test-force-exit tests/desktop/workspace.test.mjs
+            if ($LASTEXITCODE -ne 0) { $failed++ }
+          }
+          "failed $failed"
+          exit $failed
+        env:
+          TEMP: C:\dev
+          TMP: C:\dev

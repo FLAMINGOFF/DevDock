@@ -120,16 +120,15 @@ public static class Look
     public static long Now() { return clock.ElapsedMilliseconds; }
     public static string Calls() { lock (calls) return calls.ToString(); }
 
-    /// Asks to select the file at each of these times, on a thread of its own.
-    public static Thread RevealAt(string path, int[] times)
+    /// Asks to select the file, and again when that call has returned and this much time has passed.
+    public static Thread RevealTwice(string path, int delay)
     {
         calls.Clear();
         clock = Stopwatch.StartNew();
         var thread = new Thread(() =>
         {
-            foreach (var time in times)
+            for (var i = 0; i < 2; i++)
             {
-                while (clock.ElapsedMilliseconds < time) Thread.Sleep(1);
                 var start = clock.ElapsedMilliseconds;
                 var folder = ILCreateFromPathW(Path.GetDirectoryName(path));
                 var item = ILCreateFromPathW(path);
@@ -138,6 +137,7 @@ public static class Look
                 ILFree(folder);
                 lock (calls)
                     calls.Append(" " + start + "-" + clock.ElapsedMilliseconds + (code == 0 ? "" : " 0x" + code.ToString("x")));
+                if (i == 0) Thread.Sleep(delay);
             }
         });
         thread.SetApartmentState(ApartmentState.STA);
@@ -176,77 +176,27 @@ public static class Look
         return IntPtr.Zero;
     }
 
-    static string Address(IntPtr window)
-    {
-        foreach (var child in Children(window))
-            if (Type(child) == "ToolbarWindow32")
-            {
-                var text = Text(child);
-                if (text.Contains(": ")) return text;
-            }
-        return "";
-    }
-
-    static string Describe(IntPtr window)
-    {
-        var edit = Edit(window);
-        var view = View(window);
-        return (IsWindowVisible(window) ? "visible " : "hidden ")
-            + (edit == IntPtr.Zero ? "no edit" : "[" + Text(edit) + "]")
-            + " address [" + Address(window) + "]"
-            + " view " + (view == IntPtr.Zero ? "none" : IsWindowVisible(view) ? "visible" : "hidden")
-            + " children " + Children(window).Count;
-    }
-
-    static bool Ready(string mode, IntPtr window)
-    {
-        switch (mode)
-        {
-            case "visible": return IsWindowVisible(window);
-            case "view": return IsWindowVisible(window) && View(window) != IntPtr.Zero;
-            case "address": return IsWindowVisible(window) && Address(window) != "";
-            default: return true;
-        }
-    }
-
-    /// How a folder window comes up when nobody touches it.
-    public static void WatchFolder(int milliseconds)
-    {
-        Pick();
-        var time = Stopwatch.StartNew();
-        IntPtr window;
-        while ((window = FindWindowEx(IntPtr.Zero, IntPtr.Zero, "#32770", Title)) == IntPtr.Zero) Thread.Sleep(1);
-        string last = null;
-        while (time.ElapsedMilliseconds < milliseconds)
-        {
-            var at = time.ElapsedMilliseconds;
-            var now = Describe(window);
-            if (now != last) Console.WriteLine("  " + at + " ms " + now);
-            last = now;
-            Thread.Sleep(1);
-        }
-        PostMessage(window, 0x111, (IntPtr)2, IntPtr.Zero);
-    }
-
-    /// Writes the path once the window is ready, then presses OK until the window closes.
-    public static string TryFolder(string mode, string path)
+    /// The same steps as in app.mjs. The next step follows after this pause.
+    public static string TryFolder(string path, int pause)
     {
         var name = Path.GetFileName(path);
         var picker = Pick();
         var time = Stopwatch.StartNew();
-        var report = mode + ":";
+        var report = pause + " ms:";
+        var waits = 0;
         while (time.ElapsedMilliseconds < 20000 && picker.IsAlive)
         {
             var window = FindWindowEx(IntPtr.Zero, IntPtr.Zero, "#32770", Title);
             var edit = window == IntPtr.Zero ? IntPtr.Zero : Edit(window);
-            if (edit == IntPtr.Zero || !Ready(mode, window)) { Thread.Sleep(1); continue; }
+            if (edit == IntPtr.Zero || !IsWindowVisible(window)) { Thread.Sleep(1); continue; }
             var before = Text(edit);
+            if (before == path) { waits++; Thread.Sleep(pause); continue; }
             if (before != name) SetText(edit, 0x0C, IntPtr.Zero, path);
             PostMessage(window, 0x111, (IntPtr)1, IntPtr.Zero);
             report += " " + time.ElapsedMilliseconds + " [" + before + "]";
-            Thread.Sleep(500);
+            Thread.Sleep(pause);
         }
         picker.Join(1000);
-        return report + " -> " + (chosen == path ? "right" : "WRONG " + chosen);
+        return report + " waited " + waits + ", " + (chosen == path ? "right" : "WRONG " + chosen + " instead of " + path);
     }
 }

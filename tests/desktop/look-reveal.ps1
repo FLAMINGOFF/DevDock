@@ -1,18 +1,14 @@
 param([int]$Offset = 0)
 $ErrorActionPreference = 'Stop'
 Add-Type -Path "$PSScriptRoot\look.cs"
-$policy = Get-ItemProperty HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System
-"UAC $($policy.EnableLUA), this script $([Look]::Integrity($PID))"
-Get-Process explorer | ForEach-Object { "explorer $($_.Id) $([Look]::Integrity($_.Id))" }
 
 $shell = New-Object -ComObject Shell.Application
 function State {
   $windows = try { @($shell.Windows()) } catch { return 'no list' }
   $parts = foreach ($window in $windows) {
     try {
-      $selected = @($window.Document.SelectedItems() | ForEach-Object { $_.Name }) -join ','
-      $focused = try { $window.Document.FocusedItem.Name } catch { '?' }
-      'view {0:x} state {1} selected [{2}] focused [{3}]' -f [int64][Look]::View([IntPtr]$window.HWND), $window.ReadyState, $selected, $focused
+      $selected = @($window.Document.SelectedItems() | ForEach-Object { $_.Path }) -join ','
+      '{0} [{1}]' -f $window.ReadyState, $selected
     } catch { 'not ready' }
   }
   if ($parts) { $parts -join ' ; ' } else { 'no window' }
@@ -22,53 +18,52 @@ function CloseAll {
   foreach ($_ in 1..100) { if ($shell.Windows().Count -eq 0) { break }; Start-Sleep -Milliseconds 100 }
   Start-Sleep -Milliseconds 500
 }
-function Attempt($title, $target, $times, $verbose) {
-  $name = Split-Path -Leaf $target
-  $thread = [Look]::RevealAt($target, $times)
-  $last = ''
-  $selected = @()
-  $log = @()
-  while ([Look]::Now() -lt $times[-1] + 4000) {
+# Reports when the window has listed the folder, when the file is selected, and whether it stays so.
+function Attempt($title, $target, $delay) {
+  $thread = [Look]::RevealTwice($target, $delay)
+  $listed = 'never'
+  $changes = @()
+  $last = $false
+  $end = 30000
+  while ([Look]::Now() -lt $end) {
     $at = [Look]::Now()
     $now = State
-    if ($now -ne $last) {
-      $log += "    $at ms $now"
-      if (($now -like "*selected ``[$name``]*") -ne ($last -like "*selected ``[$name``]*")) { $selected += $at }
-      $last = $now
-    }
+    if ($listed -eq 'never' -and $now -like '4 *') { $listed = $at }
+    $is = $now -eq "4 [$target]"
+    if ($is -ne $last) { $changes += $at; $last = $is }
+    if ($end -eq 30000 -and -not $thread.IsAlive) { $end = $at + 4000 }
     Start-Sleep -Milliseconds 10
   }
-  $thread.Join()
-  $result = if ($last -like "*selected ``[$name``]*") { 'SELECTED' } else { 'no' }
-  '{0,-30} calls{1}, {2} (changes at {3}), windows {4}' -f $title, [Look]::Calls(), $result, ($selected -join ' '), $shell.Windows().Count
-  if ($verbose) { $log }
+  $result = if ($last) { 'SELECTED' } else { 'NO' }
+  '{0,-34} +{1,-5} calls{2}, listed {3}, {4} at {5}, windows {6}' -f $title, $delay, [Look]::Calls(), $listed, $result, ($changes -join ' '), $shell.Windows().Count
+  if (-not $last) { '    ' + $now }
   CloseAll
 }
 $script:number = 0
-function Fresh {
+function Fresh($count) {
   $script:number++
   $dir = "C:\dev\reveal\$script:number"
   [void](New-Item -ItemType Directory $dir)
-  foreach ($i in 1..5) { [IO.File]::WriteAllText("$dir\0000$i.txt", 'x') }
-  "$dir\00003.txt"
+  foreach ($i in 1..$count) { [IO.File]::WriteAllText("$dir\" + $i.ToString('D5') + '.txt', 'x') }
+  "$dir\" + ([int]($count * 0.6)).ToString('D5') + '.txt'
 }
+$delays = 300, 500, 1000
+function Next { $script:turn++; $delays[($script:turn + $Offset) % 3] }
+$script:turn = 0
 
-$old = 'C:\Program Files\Git\LICENSE.txt', 'C:\Program Files\nodejs\LICENSE', 'C:\Program Files\7-Zip\License.txt',
-  'C:\Windows\System32\drivers\etc\hosts', 'C:\Program Files\PowerShell\7\LICENSE.txt', 'C:\Program Files\CMake\doc\cmake\Copyright.txt'
-foreach ($file in $old) { if (Test-Path $file) { Attempt $file $file @(0) $true } }
-Attempt 'fresh' (Fresh) @(0) $true
-Attempt 'fresh' (Fresh) @(0) $true
-$delays = 100, 250, 500, 1000, 2000
-function Delays($title, $rounds) {
-  foreach ($round in 1..$rounds) {
-    foreach ($i in 0..4) {
-      $delay = $delays[($i + $round + $Offset) % 5]
-      Attempt "$title, again after $delay" (Fresh) @(0, $delay) ($round -eq 1)
-    }
-  }
+$package = @(Get-ChildItem C:\Windows\servicing\Packages -Filter *.mum | Select-Object -First 1)[0].FullName
+$old = 'C:\Program Files\Git\LICENSE.txt', 'C:\Windows\System32\notepad.exe', 'C:\Windows\SysWOW64\notepad.exe', $package,
+  'C:\Program Files\Git\usr\bin\bash.exe', 'C:\Program Files\Git\mingw64\bin\git.exe', 'C:\Windows\explorer.exe', 'C:\Windows\System32\drivers\etc\hosts'
+foreach ($file in $old) {
+  if (-not (Test-Path $file)) { "no $file"; continue }
+  $count = @(Get-ChildItem (Split-Path $file) -Force).Count
+  Attempt "$count in $(Split-Path -Leaf (Split-Path $file))" $file (Next)
 }
-Delays 'fresh' 3
-Attempt 'fresh, three' (Fresh) @(0, 300, 1000) $true
-$busy = foreach ($_ in 1..12) { Start-Process powershell '-NoProfile -Command "while ($true) {}"' -PassThru -WindowStyle Hidden }
-Start-Sleep -Seconds 3
-try { Delays 'busy' 2 } finally { $busy | Stop-Process -Force }
+foreach ($round in 1..3) { foreach ($_ in $delays) { Attempt 'fresh' (Fresh 5) (Next) } }
+foreach ($_ in $delays) { Attempt '5000 fresh' (Fresh 5000) (Next) }
+foreach ($_ in $delays) { Attempt '20000 fresh' (Fresh 20000) (Next) }
+foreach ($count in 2, 4, 6, 8) {
+  $busy = foreach ($_ in 1..$count) { Start-Process powershell '-NoProfile -Command "while ($true) {}"' -PassThru -WindowStyle Hidden }
+  Start-Sleep -Seconds 2
+  try { foreach ($_ in 1..3) { Attempt "fresh, $count busy" (Fresh 5) 500 } } finally { $busy | Stop-Process -Force }
+}
