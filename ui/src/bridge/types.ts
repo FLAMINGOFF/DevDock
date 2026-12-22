@@ -263,7 +263,11 @@ hint: string, oid: Oid | null, state: LinkState, presence: Presence, files: numb
 /**
  * 第一层文件中最近的修改时间。
  */
-modifiedMs: number | null, };
+modifiedMs: number | null,
+/**
+ * 由用户手工添加，不是扫描给出的建议。
+ */
+manual: boolean, };
 
 export type MissingItem = { kind: MissingKind, projectId: ProjectId, displayPath: string, };
 
@@ -426,7 +430,7 @@ export type RootId = string;
  */
 export type RootUsage = { projects: number, bookmarks: number, tasks: number,
 /**
- * 用户确认或忽略过的资料关联。
+ * 用户确认、忽略或手工添加过的资料关联。
  */
 reviews: number, };
 

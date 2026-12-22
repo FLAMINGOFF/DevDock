@@ -255,20 +255,27 @@ function CommitLine({ commit }: { commit: CommitInfo }) {
   )
 }
 
-function explain({ material, hints, resolution }: MaterialDetail): string {
+/** 手工添加的先说明来源，它不依赖目录名里的线索。 */
+function explain(detail: MaterialDetail): string {
+  const { manual, state, oid } = detail.material
+  const clue = clueOf(detail)
+  if (!manual) return clue ?? '目录名里没有这个项目的提交编号，沿用之前记下的版本。'
+  if (state === 'confirmed') return `这份资料由你手工添加并选择了版本。${clue ?? ''}`
+  return `这份资料由你手工添加${oid ? '' : '，还没有选择版本'}。${clue ?? ''}`
+}
+
+function clueOf({ material, hints, resolution }: MaterialDetail): string | null {
   const hint = hints[0]
   switch (resolution?.kind) {
     case undefined:
-      return material.oid
-        ? '这份资料由你手工添加并选择了版本。'
-        : '这份资料由你手工添加，还没有选择版本。'
+      return null
     case 'commit':
       if (resolution.oid !== material.oid && material.oid) {
-        return `目录名里的 ${hint} 对应另一个提交，现在的版本由你指定。`
+        return `目录名里的 ${hint} 对应另一个提交${material.manual ? '' : '，现在的版本由你指定'}。`
       }
       return `目录名里的 ${hint} 在本地只对应这一个提交。`
     case 'missing':
-      return `本地没有以 ${hint} 开头的提交，保留原来的短号。`
+      return `本地没有以 ${hint} 开头的提交。`
     case 'ambiguous':
       return `${hint} 在本地对应 ${resolution.objects} 个对象，不能自动选择。`
     case 'notCommit':

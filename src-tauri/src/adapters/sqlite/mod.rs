@@ -268,7 +268,7 @@ mod tests {
                 let refused = ProjectStore::open(&file).err().unwrap();
                 match refused {
                     StoreError::TooNew { found, supported } => {
-                        assert_eq!((found, supported), (version, 2));
+                        assert_eq!((found, supported), (version, 3));
                     }
                     StoreError::UnknownFormat(found) => {
                         assert_eq!((found, found < 0), (version, true))

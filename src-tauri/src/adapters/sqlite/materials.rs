@@ -1,6 +1,7 @@
 //! 资料目录与提交的关联。
 //!
-//! 扫描器只能写入候选。确认与忽略只经由 [`ProjectStore::review`]，重扫永远不会覆盖。
+//! 扫描器只能写入候选。确认与忽略只经由 [`ProjectStore::review`]，重扫永远不会覆盖。用户手工
+//! 添加的资料带有 `manual` 标记，重扫只会给它补上解析到的提交，不会收回。
 
 use rusqlite::{OptionalExtension, Row, Transaction, params};
 use serde::{Deserialize, Serialize};
@@ -68,6 +69,8 @@ impl ProjectStore {
     }
 
     /// 用户手工添加的资料。选好版本就直接确认，没有选则留作待确认。
+    ///
+    /// 已经在列表里的资料再次添加时，用户做过的确认和选定的版本都保留。
     pub async fn attach_material(
         &self,
         project: &ProjectId,
@@ -81,10 +84,13 @@ impl ProjectStore {
                 None => LinkState::Candidate,
             };
             tx.execute(
-                "INSERT INTO material_links (material_id, project_id, rev_hint, full_oid, state)
-                 SELECT id, ?2, ?3, ?4, ?5 FROM materials WHERE path_key = ?1
-                 ON CONFLICT(project_id, material_id) DO UPDATE
-                   SET full_oid = coalesce(excluded.full_oid, full_oid), state = excluded.state",
+                "INSERT INTO material_links
+                   (material_id, project_id, rev_hint, full_oid, state, manual)
+                 SELECT id, ?2, ?3, ?4, ?5, 1 FROM materials WHERE path_key = ?1
+                 ON CONFLICT(project_id, material_id) DO UPDATE SET manual = 1,
+                   full_oid = coalesce(excluded.full_oid, full_oid),
+                   state = CASE WHEN excluded.full_oid IS NULL AND state = 'confirmed'
+                     THEN state ELSE excluded.state END",
                 params![
                     item.key.as_str(),
                     project.as_str(),
@@ -140,8 +146,10 @@ impl ProjectStore {
 impl ScanWriter<'_> {
     /// 写入一个项目本轮的全部候选。`checked` 是本轮实际检查过的目录。
     ///
-    /// 检查过但不再构成候选的旧建议会被收回。没检查到的目录、已确认和已忽略的关联、手工添加
-    /// 的资料，以及被书签引用的记录都不动。
+    /// 检查过但不再构成候选的旧建议会被收回，见 [`withdraw`]。没检查到的目录不动。
+    ///
+    /// 资料已经按更晚的读取更新过时，什么也不写。匹配期间项目被移除、并入别的项目，或者收回了
+    /// 许可时也一样。
     pub async fn apply_materials(
         &self,
         project: &ProjectId,
@@ -154,23 +162,34 @@ impl ScanWriter<'_> {
                 upsert_candidate(tx, &project, item)?;
             }
             for key in checked {
-                if found.iter().any(|item| item.key == key) {
-                    continue;
+                if !found.iter().any(|item| item.key == key) {
+                    withdraw(tx, &key, Some(&project))?;
                 }
-                tx.execute(
-                    "DELETE FROM material_links WHERE project_id = ?1 AND state = 'candidate'
-                     AND rev_hint <> ''
-                     AND material_id = (SELECT id FROM materials WHERE path_key = ?2)
-                     AND NOT EXISTS (SELECT 1 FROM bookmarks b
-                       WHERE b.project_id = material_links.project_id
-                       AND b.material_id = material_links.material_id)",
-                    [project.as_str(), key.as_str()],
-                )?;
             }
             Ok(())
         })
         .await
     }
+}
+
+/// 收回一个目录上的自动建议。没有指定项目时，对所有项目生效。
+///
+/// 只动用户没有碰过的：已确认和已忽略的关联、手工添加的资料，以及被书签引用的记录都保留。
+pub(super) fn withdraw(
+    tx: &Transaction<'_>,
+    key: &PathKey,
+    project: Option<&ProjectId>,
+) -> StoreResult<()> {
+    tx.execute(
+        "DELETE FROM material_links WHERE state = 'candidate' AND manual = 0
+         AND material_id = (SELECT id FROM materials WHERE path_key = ?1)
+         AND (?2 IS NULL OR project_id = ?2)
+         AND NOT EXISTS (SELECT 1 FROM bookmarks b
+           WHERE b.project_id = material_links.project_id
+           AND b.material_id = material_links.material_id)",
+        params![key.as_str(), project.map(ProjectId::as_str)],
+    )?;
+    Ok(())
 }
 
 pub(super) fn all(tx: &Transaction<'_>) -> StoreResult<Vec<MaterialLink>> {
@@ -183,7 +202,7 @@ pub(super) fn all(tx: &Transaction<'_>) -> StoreResult<Vec<MaterialLink>> {
 }
 
 const SELECT_LINK: &str = "SELECT l.material_id, l.project_id, m.root_id, m.path_key,
-    m.display_path, l.rev_hint, l.full_oid, l.state
+    m.display_path, l.rev_hint, l.full_oid, l.state, l.manual
     FROM material_links l JOIN materials m ON m.id = l.material_id";
 
 fn insert_material(tx: &Transaction<'_>, item: &FoundMaterial) -> StoreResult<()> {
@@ -200,6 +219,7 @@ fn insert_material(tx: &Transaction<'_>, item: &FoundMaterial) -> StoreResult<()
     Ok(())
 }
 
+/// 手工添加、还没有确认的资料也会补上解析结果。解析不到时保留它原来的版本。
 fn upsert_candidate(
     tx: &Transaction<'_>,
     project: &ProjectId,
@@ -209,8 +229,9 @@ fn upsert_candidate(
     tx.execute(
         "INSERT INTO material_links (material_id, project_id, rev_hint, full_oid)
          SELECT id, ?2, ?3, ?4 FROM materials WHERE path_key = ?1
-         ON CONFLICT(project_id, material_id) DO UPDATE
-           SET rev_hint = excluded.rev_hint, full_oid = excluded.full_oid
+         ON CONFLICT(project_id, material_id) DO UPDATE SET rev_hint = excluded.rev_hint,
+           full_oid = CASE WHEN manual = 1 THEN coalesce(excluded.full_oid, full_oid)
+             ELSE excluded.full_oid END
            WHERE state = 'candidate'",
         params![
             item.key.as_str(),
@@ -247,5 +268,6 @@ fn link_from_row(row: &Row<'_>) -> rusqlite::Result<MaterialLink> {
         hint: row.get(5)?,
         oid: oid(row, 6)?,
         state: LinkState::parse(&state).ok_or_else(|| unknown_value("state"))?,
+        manual: row.get(8)?,
     })
 }

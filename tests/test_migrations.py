@@ -9,6 +9,8 @@ import test_schema
 
 MIGRATIONS = sorted(
     (Path(__file__).resolve().parents[1] / "src-tauri" / "migrations").glob("*.sql"))
+TABLES = ("roots", "projects", "repositories", "worktrees", "materials", "material_links",
+          "tasks", "runs", "bookmarks")
 
 
 class UpgradedSchemaTests(test_schema.SchemaTests):
@@ -17,18 +19,22 @@ class UpgradedSchemaTests(test_schema.SchemaTests):
     def setUp(self):
         super().setUp()
         self.assertEqual(self.sql("PRAGMA user_version").fetchone(), (1,))
-        before = self.user_data()
+        columns = {table: self.columns(table) for table in TABLES}
+        before = self.user_data(columns)
         for version, path in enumerate(MIGRATIONS, start=2):
             self.assertTrue(path.name.startswith("%04d_" % version), path.name)
             self.db.executescript(path.read_text("utf-8"))
             self.assertEqual(self.sql("PRAGMA user_version").fetchone(), (version,))
-        self.assertEqual(self.user_data(), before)
+        self.assertEqual(self.user_data(columns), before)
 
-    def user_data(self):
+    def columns(self, table):
+        return [row[1] for row in self.sql("PRAGMA table_info(%s)" % table)]
+
+    def user_data(self, columns):
+        """Only the v1 columns. Later steps may add columns, never change what is there."""
         return {
-            table: self.sql("SELECT * FROM " + table).fetchall()
-            for table in ("repositories", "worktrees", "materials", "material_links",
-                          "tasks", "runs", "bookmarks")
+            table: self.sql("SELECT %s FROM %s ORDER BY rowid" % (", ".join(names), table))
+            .fetchall() for table, names in columns.items()
         }
 
     def test_only_registered_repositories_keep_git_access(self):
@@ -37,6 +43,12 @@ class UpgradedSchemaTests(test_schema.SchemaTests):
         self.assertEqual(rows, [("a", "allowed", 0, "[]"), ("b", "allowed", 0, "[]"),
                                 ("plain", "ask", 0, "[]")])
 
+    def test_links_a_scan_could_not_have_written_are_marked_manual(self):
+        rows = self.sql("SELECT material_id, manual FROM material_links "
+                        "ORDER BY material_id").fetchall()
+        # 'bbbbbbb' has no digits and no commit, so only a person could have added it.
+        self.assertEqual(rows, [("first", 0), ("pending", 1), ("second", 0)])
+
     def test_new_columns_reject_unknown_values(self):
         self.sql("INSERT INTO settings VALUES ('editor', '{\"path\":\"C:/demo/edit.exe\"}')")
         for statement in (
@@ -44,6 +56,8 @@ class UpgradedSchemaTests(test_schema.SchemaTests):
             "UPDATE projects SET hidden=2",
             "UPDATE projects SET markers_json='{}'",
             "UPDATE projects SET markers_json='not json'",
+            "UPDATE material_links SET manual=2",
+            "UPDATE material_links SET manual=NULL",
             "INSERT INTO settings VALUES ('theme', 'not json')",
         ):
             with self.subTest(statement=statement), self.assertRaises(sqlite3.IntegrityError):

@@ -86,6 +86,7 @@ export function material(change: Partial<MaterialView> = {}): MaterialView {
     presence: 'present',
     files: 1,
     modifiedMs: NOW,
+    manual: false,
     ...change,
   }
 }

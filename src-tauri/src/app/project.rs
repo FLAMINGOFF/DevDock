@@ -76,6 +76,8 @@ pub struct MaterialView {
     pub files: usize,
     /// 第一层文件中最近的修改时间。
     pub modified_ms: Option<i64>,
+    /// 由用户手工添加，不是扫描给出的建议。
+    pub manual: bool,
 }
 
 impl App {
@@ -244,6 +246,7 @@ pub(super) fn material_view(
         files: listing.map_or(0, |list| list.files().count()),
         modified_ms: listing
             .and_then(|list| list.files().filter_map(|file| file.modified_ms).max()),
+        manual: link.manual,
     }
 }
 

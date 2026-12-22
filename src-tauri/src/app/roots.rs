@@ -16,7 +16,6 @@ use crate::adapters::sqlite::{NewProject, Rehome};
 use crate::domain::catalog::{Catalog, Project, Root};
 use crate::domain::ids::RootId;
 use crate::domain::location::PathKey;
-use crate::domain::material::LinkState;
 use crate::error::{AppError, AppResult, ErrorCode};
 
 /// 工作区内的一个目录。界面之后只用 `rootId` 和 `rel` 指代它。
@@ -36,7 +35,7 @@ pub struct RootUsage {
     pub projects: usize,
     pub bookmarks: usize,
     pub tasks: usize,
-    /// 用户确认或忽略过的资料关联。
+    /// 用户确认、忽略或手工添加过的资料关联。
     pub reviews: usize,
 }
 
@@ -140,7 +139,7 @@ impl App {
             reviews: catalog
                 .links
                 .iter()
-                .filter(|link| link.state != LinkState::Candidate && belongs(&link.project_id))
+                .filter(|link| link.is_decided() && belongs(&link.project_id))
                 .count(),
         })
     }

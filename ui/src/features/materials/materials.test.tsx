@@ -151,6 +151,20 @@ test('短号有歧义时列出全部可能，由用户选择', async () => {
   expect(desk.got('review_material')[0].decision).toEqual({ kind: 'confirm', oid: oid('d') })
 })
 
+test('手工添加的资料说明来源，名称里的日期不当作失效的线索', async () => {
+  const folder = 'Harbor-backup-20261222'
+  const added = material({ id: 'added', folder, hint: '20261222', oid: null, manual: true })
+  const user = await open(new Desk({ view: project({ materials: [first, added] }) }))
+  const entry = screen.getByRole('button', { name: new RegExp(`^${folder}`) })
+  expect(within(entry).getByText('没有版本')).toBeVisible()
+  await user.click(entry)
+  expect(
+    await screen.findByText(
+      '这份资料由你手工添加，还没有选择版本。本地没有以 20261222 开头的提交。',
+    ),
+  ).toBeVisible()
+})
+
 const place = { rootId: 'root', rel: '会议记录', path: 'D:\\work\\会议记录' }
 
 test('手工添加的资料可以先不选版本', async () => {

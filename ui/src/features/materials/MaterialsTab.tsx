@@ -161,7 +161,8 @@ export function StateTag({ material }: { material: MaterialView }) {
   if (material.presence === 'missing') return <Tag tone="warn">找不到目录</Tag>
   if (material.state === 'confirmed') return <Tag tone="yes">已确认</Tag>
   if (material.state === 'ignored') return <Tag>已忽略</Tag>
-  return material.oid ? <Tag tone="strong">待确认</Tag> : <Tag tone="warn">未解析</Tag>
+  if (material.oid) return <Tag tone="strong">待确认</Tag>
+  return <Tag tone="warn">{material.manual ? '没有版本' : '未解析'}</Tag>
 }
 
 function Empty({ filter, view }: { filter: MaterialFilter; view: ProjectView }) {

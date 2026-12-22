@@ -7,9 +7,10 @@ use rusqlite::Connection;
 use super::{StoreError, StoreResult};
 
 /// 下标加一即版本号。已经发布的步骤不得修改，只能追加。
-const STEPS: [&str; 2] = [
+const STEPS: [&str; 3] = [
     include_str!("../../../../docs/schema.sql"),
     include_str!("../../../migrations/0002_local_preferences.sql"),
+    include_str!("../../../migrations/0003_manual_materials.sql"),
 ];
 
 /// 文件现在的版本，新文件为 0。不认识的版本一律拒绝，这一步只读取，不改动文件。
@@ -154,6 +155,122 @@ mod tests {
             text(&connection, "SELECT note FROM bookmarks"),
             "核对健康检查"
         );
+    }
+
+    /// 一条旧的关联：目录名、短号、提交，以及升级后应当有的标记。
+    struct OldLink {
+        folder: &'static str,
+        hint: &'static str,
+        oid: Option<&'static str>,
+        manual: bool,
+    }
+
+    fn old_link(
+        folder: &'static str,
+        hint: &'static str,
+        oid: Option<&'static str>,
+        manual: bool,
+    ) -> OldLink {
+        OldLink {
+            folder,
+            hint,
+            oid,
+            manual,
+        }
+    }
+
+    #[test]
+    fn links_the_scanner_could_not_have_written_become_manual() {
+        const MIXED: &str = "a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4";
+        const DIGITS: &str = "2024010120240101202401012024010120240101";
+        const LETTERS: &str = "deadbeefdeadbeefdeadbeefdeadbeefdeadbeef";
+        let cases = [
+            // 扫描写得出的：旁边的目录，短号能解析，或者同时含数字和字母。
+            old_link("/w/App-a1b2c3d", "a1b2c3d", Some(MIXED), false),
+            old_link("/w/App-b1b2c3d", "b1b2c3d", None, false),
+            old_link("/w/App-20240101", "20240101", Some(DIGITS), false),
+            old_link("/w/App-deadbee", "deadbee", Some(LETTERS), false),
+            old_link("/w/App-a1b2c3d-b1b2c3d", "a1b2c3d b1b2c3d", None, false),
+            // 没有线索、日期和单词没有解析到，或者指定了另一个版本。
+            old_link("/w/资料", "", None, true),
+            old_link("/w/说明", "", Some(MIXED), true),
+            old_link("/w/App-20250202", "20250202", None, true),
+            old_link("/w/App-feedbac", "feedbac", None, true),
+            old_link("/w/App-20260303", "20260303", Some(MIXED), true),
+            // 不在项目旁边的目录，扫描从来不匹配。
+            old_link("/w/docs/App-a1b2c3d", "a1b2c3d", Some(MIXED), true),
+            old_link("/w/App/a1b2c3d", "a1b2c3d", Some(MIXED), true),
+            old_link("/elsewhere/App-b1b2c3d", "b1b2c3d", None, true),
+        ];
+        // Windows 的路径用反斜杠，判断结果应当一样。
+        for (separator, top) in [("/", ""), ("\\", "c:")] {
+            let place = |path: &str| format!("{top}{}", path.replace('/', separator));
+            let dir = tempfile::tempdir().unwrap();
+            let file = dir.path().join("devdock.sqlite3");
+            let mut connection = Connection::open(&file).unwrap();
+            for step in &STEPS[..2] {
+                connection.execute_batch(step).unwrap();
+            }
+            connection
+                .execute(
+                    "INSERT INTO roots (id, path_key, display_path) VALUES ('r', ?1, ?1)",
+                    [place("/w")],
+                )
+                .unwrap();
+            connection
+                .execute(
+                    "INSERT INTO projects (id, root_id, path_key, display_path, name)
+                     VALUES ('p', 'r', ?1, ?1, 'App')",
+                    [place("/w/App")],
+                )
+                .unwrap();
+            connection
+                .execute(
+                    "INSERT INTO repositories VALUES ('g', 'p', ?1)",
+                    [place("/w/App/.git")],
+                )
+                .unwrap();
+            for case in &cases {
+                let path = place(case.folder);
+                connection
+                    .execute(
+                        "INSERT INTO materials VALUES (?1, 'r', ?2, ?2)",
+                        [case.folder, &path],
+                    )
+                    .unwrap();
+                connection
+                    .execute(
+                        "INSERT INTO material_links VALUES (?1, 'p', ?2, ?3, 'candidate')",
+                        rusqlite::params![case.folder, case.hint, case.oid],
+                    )
+                    .unwrap();
+            }
+
+            run(&mut connection, Some(&file)).unwrap();
+            for case in &cases {
+                let found: (String, Option<String>, String, bool) = connection
+                    .query_row(
+                        "SELECT rev_hint, full_oid, state, manual FROM material_links
+                         WHERE material_id = ?1",
+                        [case.folder],
+                        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+                    )
+                    .unwrap();
+                let expected = (
+                    case.hint.to_owned(),
+                    case.oid.map(str::to_owned),
+                    "candidate".to_owned(),
+                    case.manual,
+                );
+                assert_eq!(found, expected, "{}", place(case.folder));
+            }
+            // 升级前的副本还是第 2 版的结构。
+            let backup = Connection::open(backup_path(&file, 2)).unwrap();
+            assert_eq!(version(&backup).unwrap(), 2);
+            let sql = "SELECT CAST(count(*) AS TEXT) FROM material_links";
+            assert_eq!(text(&backup, sql), cases.len().to_string());
+            assert!(backup.prepare("SELECT manual FROM material_links").is_err());
+        }
     }
 
     #[test]

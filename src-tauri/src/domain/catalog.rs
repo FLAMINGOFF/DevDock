@@ -108,6 +108,15 @@ pub struct MaterialLink {
     pub hint: String,
     pub oid: Option<Oid>,
     pub state: LinkState,
+    /// 由用户手工添加。重扫不会收回它。
+    pub manual: bool,
+}
+
+impl MaterialLink {
+    /// 用户在上面做过选择：确认、忽略，或者手工添加。其余的是可以随时重新得到的建议。
+    pub fn is_decided(&self) -> bool {
+        self.manual || self.state != LinkState::Candidate
+    }
 }
 
 /// 续做书签。保存的是当时的位置与版本，不随后来的变化更新。

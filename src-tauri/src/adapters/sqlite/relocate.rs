@@ -157,7 +157,17 @@ pub(super) fn absorb_repository(
             [from, to],
         )?;
     }
-    // 同一份资料在两边都有关联时，以用户做过决定的为准。
+    // 同一份资料在两边都有关联时，以用户做过决定的为准。删掉另一条之前，先把它的信息补过来。
+    for (own, other) in [(from, to), (to, from)] {
+        tx.execute(
+            "UPDATE material_links AS own SET manual = max(own.manual, other.manual),
+               full_oid = coalesce(own.full_oid, other.full_oid)
+             FROM material_links AS other
+             WHERE own.project_id = ?1 AND other.project_id = ?2
+               AND own.material_id = other.material_id",
+            [own, other],
+        )?;
+    }
     tx.execute(
         "DELETE FROM material_links WHERE project_id = ?1 AND material_id IN
            (SELECT material_id FROM material_links WHERE project_id = ?2 AND state <> 'candidate')",
@@ -192,6 +202,12 @@ fn relocate_material(
     if let Some(other) = other {
         let ids = [other.as_str(), id.as_str()];
         for statement in [
+            // 两边都和同一个项目有关联时只留一条，先把另一条的信息补过来。
+            "UPDATE material_links AS own SET manual = max(own.manual, other.manual),
+               full_oid = coalesce(own.full_oid, other.full_oid)
+             FROM material_links AS other
+             WHERE own.material_id IN (?1, ?2) AND other.material_id IN (?1, ?2)
+               AND own.material_id <> other.material_id AND own.project_id = other.project_id",
             "DELETE FROM material_links WHERE material_id = ?1 AND state = 'candidate'
                AND project_id IN (SELECT project_id FROM material_links WHERE material_id = ?2)",
             "DELETE FROM material_links WHERE material_id = ?2
