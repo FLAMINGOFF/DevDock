@@ -12,6 +12,8 @@ import { setTimeout as sleep } from 'node:timers/promises'
 const windows = process.platform === 'win32'
 const ELEMENT = 'element-6066-11e4-a52e-4f735466cecf'
 const PATIENCE = 20_000
+/** 单次请求的上限。启动程序也在一次请求里完成，所以比其他等待更久。 */
+const REQUEST_LIMIT = 60_000
 
 const root = join(import.meta.dirname, '..', '..')
 const program =
@@ -37,10 +39,11 @@ export async function launch(data) {
     if (windows) {
       // 新版 WebView2 不再接受驱动转交的启动参数，所以先启动程序，再让驱动接到调试端口上。
       const debug = await freePort()
-      desktop = start(program, [], { DEVDOCK_DEBUG_PORT: debug })
-      await until('WebView2 的调试端口', async () => {
-        if (desktop.exitCode !== null) throw new Error(`程序已退出，代码 ${desktop.exitCode}`)
-        return (await fetch(`http://127.0.0.1:${debug}/json/version`)).ok
+      const child = start(program, [], { DEVDOCK_DEBUG_PORT: debug })
+      desktop = { child, debug }
+      await until('WebView2 的调试端口', () => {
+        if (child.exitCode !== null) throw new Error(`程序已退出，代码 ${child.exitCode}`)
+        return debuggable(debug)
       })
       start(join(process.env.EDGEWEBDRIVER ?? '', 'msedgedriver.exe'), [`--port=${port}`])
       capabilities = {
@@ -69,13 +72,15 @@ class App {
   #driver
   #desktop
   #exited
+  #closed = false
 
   /** `desktop` 是由测试启动的程序。为空表示程序由驱动启动。 */
   constructor(session, driver, desktop) {
     this.#session = session
     this.#driver = driver
     this.#desktop = desktop
-    this.#exited = Promise.all([driver, desktop].filter(Boolean).map(child => once(child, 'exit')))
+    const children = desktop ? [driver, desktop.child] : [driver]
+    this.#exited = Promise.all(children.map(child => once(child, 'exit')))
   }
 
   #call(method, path, body) {
@@ -168,18 +173,70 @@ class App {
     return Buffer.from(await this.#call('GET', '/screenshot'), 'base64')
   }
 
-  /** 正常关闭窗口并等待程序退出。 */
+  /** 正常关闭窗口并等待程序退出。重复调用没有影响。 */
   async close() {
+    if (this.#closed) return
+    this.#closed = true
     if (this.#desktop) {
-      // 不带 /F 的 taskkill 只向窗口发送关闭请求，与点击关闭按钮相同。
-      spawnSync('taskkill', ['/PID', `${this.#desktop.pid}`])
+      closeWindow(this.#desktop.child.pid)
     } else {
       await this.#call('DELETE', '/window').catch(() => {})
+      await this.#call('DELETE', '').catch(() => {})
     }
-    await this.#call('DELETE', '').catch(() => {})
     this.#driver.kill()
-    await this.#exited
+    let exited = false
+    this.#exited.then(() => {
+      exited = true
+    })
+    try {
+      await until('程序退出', () => exited)
+      // 界面进程比程序晚一点结束，在那之前同一个数据目录不能再次使用。
+      if (this.#desktop) {
+        await until('界面进程退出', async () => !(await debuggable(this.#desktop.debug)))
+      }
+    } catch (error) {
+      this.#desktop?.child.kill()
+      throw error
+    }
   }
+}
+
+/**
+ * 向程序的主窗口发送关闭请求，与点击关闭按钮相同。
+ *
+ * 不用 taskkill：它把请求发给进程的每个顶层窗口，会连同界面框架内部的隐藏窗口一起关掉。
+ */
+function closeWindow(pid) {
+  const script = `
+$ErrorActionPreference = 'Stop'
+$user32 = Add-Type -PassThru -Namespace DevDock -Name User32 -MemberDefinition @'
+[DllImport("user32.dll", CharSet = CharSet.Unicode)]
+public static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string type, string title);
+[DllImport("user32.dll")]
+public static extern uint GetWindowThreadProcessId(IntPtr window, out uint process);
+[DllImport("user32.dll")]
+public static extern bool PostMessage(IntPtr window, uint message, IntPtr w, IntPtr l);
+'@
+$window = [IntPtr]::Zero
+do {
+  $window = $user32::FindWindowEx([IntPtr]::Zero, $window, [NullString]::Value, 'DevDock')
+  if ($window -eq [IntPtr]::Zero) { throw 'window not found' }
+  [uint32]$owner = 0
+  [void]$user32::GetWindowThreadProcessId($window, [ref]$owner)
+} until ($owner -eq ${pid})
+if (-not $user32::PostMessage($window, 0x10, [IntPtr]::Zero, [IntPtr]::Zero)) { throw 'not posted' }
+`
+  const encoded = Buffer.from(script, 'utf16le').toString('base64')
+  const result = spawnSync('powershell', ['-NoProfile', '-EncodedCommand', encoded])
+  if (result.status !== 0) throw new Error(`没有关闭窗口：${result.error ?? result.stderr}`)
+}
+
+async function debuggable(port) {
+  const options = { signal: AbortSignal.timeout(2_000) }
+  return fetch(`http://127.0.0.1:${port}/json/version`, options).then(
+    response => response.ok,
+    () => false,
+  )
 }
 
 async function request(base, method, path, body) {
@@ -187,6 +244,7 @@ async function request(base, method, path, body) {
     method,
     headers: { 'content-type': 'application/json' },
     body: body && JSON.stringify(body),
+    signal: AbortSignal.timeout(REQUEST_LIMIT),
   })
   const { value } = await response.json()
   if (!response.ok) throw new Error(`${method} ${path}：${value.error} ${value.message}`)

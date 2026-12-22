@@ -25,9 +25,20 @@ child.on('error', error => {
   console.log(`::error title=${title} 无法运行::${error.message}`)
   process.exitCode = 1
 })
-child.on('close', code => {
+child.on('exit', code => {
   process.exitCode = code ?? 1
-  if (code === 0) return
+  // 它留下的进程可能还占着输出，所以最多再等几秒。
+  const leftBehind = setTimeout(() => {
+    child.stdout.destroy()
+    child.stderr.destroy()
+  }, 5_000)
+  child.on('close', () => {
+    clearTimeout(leftBehind)
+    if (code !== 0) annotate()
+  })
+})
+
+function annotate() {
   const text = output
     .split(/\r?\n/)
     .filter(line => !NOISE.test(line))
@@ -40,4 +51,4 @@ child.on('close', code => {
       .replaceAll('\n', '%0A')
     console.log(`::error title=${title} 失败（${part}）::${chunk}`)
   }
-})
+}

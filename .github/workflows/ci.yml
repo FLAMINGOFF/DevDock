@@ -32,6 +32,7 @@ jobs:
       matrix:
         os: [windows-latest, ubuntu-latest]
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
     # 使用各系统默认的命令行。Git Bash 会带着备份特权运行，权限相关的用例会失去意义。
     steps:
       - uses: actions/checkout@v7
@@ -72,6 +73,7 @@ jobs:
       matrix:
         os: [windows-latest, ubuntu-latest]
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
