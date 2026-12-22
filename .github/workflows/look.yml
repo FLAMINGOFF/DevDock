@@ -20,9 +20,13 @@ env:
 
 jobs:
   look:
-    name: 界面截图
+    name: 界面截图 · ${{ matrix.mode }}
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [startup, native, light, dark, demo]
     runs-on: windows-latest
-    timeout-minutes: 30
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -37,20 +41,26 @@ jobs:
           node node_modules/@tauri-apps/cli/tauri.js build --debug --no-bundle
           Copy-Item src-tauri/target/debug/devdock.exe src-tauri/target/debug/after.exe
       # 去掉底色，作为对照。
-      - run: |
+      - if: matrix.mode == 'startup'
+        run: |
           $code = Get-Content -Raw src-tauri/src/main.rs
           $code.Replace('window = window.background_color(color);', 'let _ = color;') | Set-Content src-tauri/src/main.rs
           node node_modules/@tauri-apps/cli/tauri.js build --debug --no-bundle
           Copy-Item src-tauri/target/debug/devdock.exe src-tauri/target/debug/before.exe
           Copy-Item src-tauri/target/debug/after.exe src-tauri/target/debug/devdock.exe
       - run: cargo build --locked --manifest-path src-tauri/Cargo.toml --example scan --bin harbor-demo
-      - run: .github/webdriver.ps1
-      - run: node tests/desktop/look.mjs
+      - run: |
+          .github/webdriver.ps1
+          New-Item -ItemType Directory C:\dev
+      - run: node tests/desktop/look.mjs ${{ matrix.mode }}
+        env:
+          TEMP: C:\dev
+          TMP: C:\dev
 
   wizard:
     name: 安装向导截图
     runs-on: windows-latest
-    timeout-minutes: 30
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7

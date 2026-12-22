@@ -93,6 +93,8 @@ public static class Look
         PostMessage(dialog, 0x111, (IntPtr)id, GetDlgItem(dialog, id));
     }
 
+    public static void Close(IntPtr window) { PostMessage(window, 0x10, IntPtr.Zero, IntPtr.Zero); }
+
     public static void Write(IntPtr window, string text) { SetText(window, 0x0C, IntPtr.Zero, text); }
 
     static Bitmap Grab(Rectangle area)
@@ -125,7 +127,7 @@ public static class Look
     public static void Watch(string program, string prefix, int seconds)
     {
         var clock = Stopwatch.StartNew();
-        var child = Process.Start(new ProcessStartInfo(program) { UseShellExecute = false });
+        var child = Process.Start(new ProcessStartInfo(program) { UseShellExecute = true });
         IntPtr window;
         while ((window = Find(child.Id, "", "DevDock")) == IntPtr.Zero && clock.ElapsedMilliseconds < 60000)
             Thread.Sleep(1);

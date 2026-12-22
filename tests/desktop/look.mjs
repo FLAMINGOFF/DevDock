@@ -47,6 +47,16 @@ const DROP_CACHE = readFileSync(join(import.meta.dirname, 'measure.mjs'), 'utf8'
   /const DROP_CACHE = `([\s\S]*?)`\n/,
 )[1]
 
+const FRAMES = `
+  const { readFileSync } = await import('node:fs')
+  console.log('SCRIPT ' + Buffer.from(script.join('\\n')).toString('base64'))
+  for (const index of script.keys()) {
+    const text = readFileSync(join(folder, index + '.png')).toString('base64')
+    for (let at = 0; at < text.length; at += 4000) {
+      console.log('PNG demo-' + index + '.png ' + text.slice(at, at + 4000))
+    }
+  }`
+
 /** 看启动期间窗口里是什么颜色。 */
 async function startup(name, program, light) {
   theme(light)
@@ -168,46 +178,66 @@ async function tour(prefix, light, full) {
   }
 }
 
-/** 用系统的目录选择窗口添加工作区。 */
-async function pick() {
+/** 等到类名和标题符合的窗口出现，再执行 `script`。 */
+const onWindow = (type, part, script) =>
+  tool(`
+$window = [IntPtr]::Zero
+foreach ($_ in 1..60) {
+  $window = [Look]::Find(0, '${type}', '${part}')
+  if ($window -ne [IntPtr]::Zero) { break }
+  Start-Sleep -Milliseconds 250
+}
+if ($window -eq [IntPtr]::Zero) { throw 'window not found' }
+Start-Sleep -Milliseconds 1500
+'title ' + [Look]::Text($window)
+${script}`)
+
+/** 目录选择、程序选择、资源管理器和编辑器。 */
+async function native() {
   theme(true)
   const workspace = new Workspace()
-  workspace.init('Harbor')
-  workspace.write('Harbor/a.txt', '1\n')
-  workspace.commit('Harbor', '第一版')
   workspace.write('笔记 (旧)/想法.md', '# 想法\n')
+  workspace.write('笔记 (旧)/图.png', 'x')
+  const choose = (title, id, path) =>
+    onWindow(
+      '#32770',
+      title,
+      `[Look]::Write([Look]::Child($window, ${id}), '${path}')
+[Look]::SaveScreen('${file(`native-${id}`)}')
+[Look]::Press($window, 1)`,
+    )
+  const seen = (name, type, part) =>
+    console.log(
+      onWindow(
+        type,
+        part,
+        `[Look]::SaveScreen('${file(`native-${name}`)}')\n[Look]::Close($window)`,
+      ),
+    )
   let app
   try {
     app = await launch(workspace.data)
     await app.click('添加工作区')
-    const dialog = `
-$dialog = [IntPtr]::Zero
-foreach ($_ in 1..60) {
-  $dialog = [Look]::Find(${app.pid}, '#32770', '')
-  if ($dialog -ne [IntPtr]::Zero) { break }
-  Start-Sleep -Milliseconds 250
-}
-if ($dialog -eq [IntPtr]::Zero) { throw 'dialog not found' }
-Start-Sleep -Milliseconds 1500
-`
-    console.log(tool(`${dialog}[Look]::Tree($dialog)\n[Look]::SaveScreen('${file('pick-1')}')`))
-    flush()
-    console.log(
-      tool(`${dialog}
-$edit = [Look]::Child($dialog, 1152)
-'edit ' + $edit + ' ' + [Look]::Type($edit)
-[Look]::Write($edit, '${workspace.path}')
-'text ' + [Look]::Text($edit)
-[Look]::SaveScreen('${file('pick-2')}')
-[Look]::Press($dialog, 1)
-Start-Sleep -Milliseconds 1500
-'still open ' + ([Look]::Find(${app.pid}, '#32770', '') -ne [IntPtr]::Zero)
-[Look]::SaveScreen('${file('pick-3')}')`),
-    )
+    choose('选择要管理的工作区', 1152, workspace.path)
     await app.see('扫描结果')
-    await app.see('Harbor')
-    writeFileSync(file('pick-4'), await app.screenshot())
-    console.log('添加成功')
+    await app.click('把 笔记 (旧) 登记为项目')
+    await app.click('笔记 (旧)')
+    await app.click('在文件管理器中显示 图.png')
+    seen('reveal', 'CabinetWClass', '笔记')
+    await app.click('打开目录')
+    seen('folder', 'CabinetWClass', '笔记')
+    await app.click('设置')
+    await app.click('指定其他编辑器…')
+    choose('选择编辑器程序', 1148, 'C:\\Windows\\System32\\notepad.exe')
+    await app.see('notepad.exe')
+    await app.click('笔记 (旧)')
+    await app.click('想法.md')
+    await app.see('# 想法')
+    await app.run('document.querySelector(".preview .act").click()')
+    seen('editor', '', '想法.md')
+  } catch (error) {
+    tool(`[Look]::SaveScreen('${file('native-error')}')`)
+    throw error
   } finally {
     flush()
     await app?.close()
@@ -249,6 +279,9 @@ foreach ($page in 1..9) {
   await sleep(1_000)
   tool(`[Look]::SaveScreen('${file('installed')}')`)
   flush()
+  await sleep(10_000)
+  tool(`[Look]::SaveScreen('${file('installed-later')}')`)
+  flush()
   console.log(readWindow(pid()))
   control(pid(), 'close')
   await until('程序退出', () => pid() === 0)
@@ -266,17 +299,30 @@ console.log(
 Add-Type -AssemblyName System.Windows.Forms
 '屏幕 ' + [Windows.Forms.Screen]::PrimaryScreen.Bounds`),
 )
-if (process.argv[2] === 'wizard') {
-  await step('安装向导', wizard)
-} else {
-  const built = join(import.meta.dirname, '../../src-tauri/target/debug')
-  for (const light of [true, false]) {
-    for (const version of ['before', 'after']) {
-      const name = `${version}-${light ? 'light' : 'dark'}`
-      await step(name, () => startup(name, join(built, `${version}.exe`), light))
+const built = join(import.meta.dirname, '../../src-tauri/target/debug')
+const modes = {
+  wizard: () => step('安装向导', wizard),
+  native: () => step('系统窗口', native),
+  light: () => step('浅色', () => tour('light', true, true)),
+  dark: () => step('深色', () => tour('dark', false, false)),
+  async startup() {
+    for (const light of [true, false]) {
+      for (const version of ['before', 'after']) {
+        const name = `${version}-${light ? 'light' : 'dark'}`
+        await step(name, () => startup(name, join(built, `${version}.exe`), light))
+      }
     }
-  }
-  await step('选择目录', pick)
-  await step('浅色', () => tour('light', true, true))
-  await step('深色', () => tour('dark', false, false))
+  },
+  // 演示脚本照常运行，只把合成动画换成输出每一帧。
+  async demo() {
+    theme(true)
+    const target = join(import.meta.dirname, 'demo-frames.mjs')
+    const script = readFileSync(join(import.meta.dirname, 'demo.mjs'), 'utf8')
+    const source = script.replaceAll('\r\n', '\n')
+    const changed = source.replace('\n  compose()\n}', `\n${FRAMES}\n}`)
+    if (changed === source) throw new Error('没有替换')
+    writeFileSync(target, changed)
+    await step('演示', () => import('./demo-frames.mjs'))
+  },
 }
+await modes[process.argv[2]]()
