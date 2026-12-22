@@ -1,0 +1,150 @@
+//! 页面调用 Rust 的唯一入口。命令名与参数对应 src-tauri/src/commands。
+
+import { Channel, invoke } from '@tauri-apps/api/core'
+import { toFailure } from './errors'
+import type {
+  AccessOutcome,
+  BookmarkDraft,
+  BookmarkId,
+  BookmarkView,
+  CommitInfo,
+  Comparison,
+  LinkSeen,
+  LocalChanges,
+  MaterialDetail,
+  MaterialId,
+  Oid,
+  OpenTarget,
+  Overview,
+  Place,
+  ProjectEdit,
+  ProjectId,
+  ProjectView,
+  RelocationPreview,
+  ResumePlan,
+  ReviewDecision,
+  Revision,
+  RevisionMatches,
+  RootId,
+  RootUsage,
+  ScanEvent,
+  ScanReport,
+  SearchResults,
+  TextPreview,
+  Tools,
+  Update,
+  WorktreeId,
+} from './types'
+
+/** 真实工作区或样例。两者的数据文件、目录和后台任务完全分开。 */
+export type Space = 'local' | 'sample'
+
+export type OpenAction = 'reveal' | 'edit'
+
+async function call<R>(command: string, args: Record<string, unknown> = {}): Promise<R> {
+  try {
+    return await invoke<R>(command, args)
+  } catch (cause) {
+    throw toFailure(cause)
+  }
+}
+
+function channel<T>(receive: (message: T) => void): Channel<T> {
+  const channel = new Channel<T>()
+  channel.onmessage = receive
+  return channel
+}
+
+/** 针对某个数据空间的命令。 */
+export function commandsFor(space: Space) {
+  const on = <R>(command: string, args: Record<string, unknown> = {}) =>
+    call<R>(command, { space, ...args })
+
+  return {
+    subscribe: (receive: (update: Update) => void) =>
+      on<void>('subscribe', { onUpdate: channel(receive) }),
+    overview: () => on<Overview>('overview'),
+    search: (text: string) => on<SearchResults>('search', { text }),
+
+    pickRoot: () => on<RootId | null>('pick_root'),
+    pickPlace: (title: string) => on<Place | null>('pick_place', { title }),
+    scanRoot: (rootId: RootId, receive: (event: ScanEvent) => void) =>
+      on<ScanReport>('scan_root', { rootId, onEvent: channel(receive) }),
+    cancelScan: (rootId: RootId) => on<void>('cancel_scan', { rootId }),
+    scanReport: (rootId: RootId) => on<ScanReport | null>('scan_report', { rootId }),
+    rootUsage: (rootId: RootId) => on<RootUsage>('root_usage', { rootId }),
+    removeRoot: (rootId: RootId) => on<void>('remove_root', { rootId }),
+
+    registerFolder: (rootId: RootId, rel: string) =>
+      on<ProjectId>('register_folder', { rootId, rel }),
+    editProject: (projectId: ProjectId, edit: ProjectEdit) =>
+      on<void>('edit_project', { projectId, edit }),
+    openProject: (projectId: ProjectId) => on<void>('open_project', { projectId }),
+    setGitAccess: (projectId: ProjectId, allowed: boolean) =>
+      on<AccessOutcome>('set_git_access', { projectId, allowed }),
+    getProject: (projectId: ProjectId) => on<ProjectView>('get_project', { projectId }),
+    refreshProject: (projectId: ProjectId) => on<ProjectId>('refresh_project', { projectId }),
+    watchProject: (projectId: ProjectId, worktreeId: WorktreeId | null) =>
+      on<void>('watch_project', { projectId, worktreeId }),
+    unwatchProject: () => on<void>('unwatch_project'),
+    previewRelocation: (projectId: ProjectId, place: Place) =>
+      on<RelocationPreview>('preview_relocation', {
+        projectId,
+        rootId: place.rootId,
+        rel: place.rel,
+      }),
+    relocateProject: (projectId: ProjectId, place: Place) =>
+      on<void>('relocate_project', { projectId, rootId: place.rootId, rel: place.rel }),
+
+    getMaterial: (projectId: ProjectId, materialId: MaterialId) =>
+      on<MaterialDetail>('get_material', { projectId, materialId }),
+    reviewMaterial: (
+      projectId: ProjectId,
+      materialId: MaterialId,
+      seen: LinkSeen,
+      decision: ReviewDecision,
+    ) => on<void>('review_material', { projectId, materialId, seen, decision }),
+    attachMaterial: (projectId: ProjectId, place: Place, oid: Oid | null) =>
+      on<MaterialId>('attach_material', { projectId, rootId: place.rootId, rel: place.rel, oid }),
+    relocateMaterial: (projectId: ProjectId, materialId: MaterialId, place: Place) =>
+      on<void>('relocate_material', {
+        projectId,
+        materialId,
+        rootId: place.rootId,
+        rel: place.rel,
+      }),
+    previewFile: (target: OpenTarget) => on<TextPreview>('preview_file', { target }),
+
+    worktreeStatus: (projectId: ProjectId, worktreeId: WorktreeId) =>
+      on<LocalChanges>('worktree_status', { projectId, worktreeId }),
+    localChanges: (projectId: ProjectId, worktreeId: WorktreeId) =>
+      on<LocalChanges>('local_changes', { projectId, worktreeId }),
+    history: (projectId: ProjectId, worktreeId: WorktreeId | null, limit: number) =>
+      on<CommitInfo[]>('history', { projectId, worktreeId, limit }),
+    resolveRevision: (projectId: ProjectId, text: string) =>
+      on<RevisionMatches>('resolve_revision', { projectId, text }),
+    compareRevisions: (projectId: ProjectId, from: Revision, to: Revision, offset: number) =>
+      on<Comparison>('compare_revisions', { projectId, from, to, offset }),
+
+    saveBookmark: (draft: BookmarkDraft) => on<BookmarkView>('save_bookmark', { draft }),
+    deleteBookmark: (bookmarkId: BookmarkId) => on<void>('delete_bookmark', { bookmarkId }),
+    previewResume: (bookmarkId: BookmarkId) => on<ResumePlan>('preview_resume', { bookmarkId }),
+
+    openTarget: (target: OpenTarget, action: OpenAction) =>
+      on<void>('open_target', { target, action }),
+  }
+}
+
+export type Commands = ReturnType<typeof commandsFor>
+
+/** 与数据空间无关的命令。工具设置只有一份，样例也使用它。 */
+export const machine = {
+  tools: () => call<Tools>('tools'),
+  pickGit: () => call<Tools>('pick_git'),
+  resetGit: () => call<Tools>('reset_git'),
+  pickEditor: () => call<Tools>('pick_editor'),
+  useEditor: (program: string | null) => call<Tools>('use_editor', { program }),
+  openSample: () => call<void>('open_sample'),
+  resetSample: () => call<void>('reset_sample'),
+  openDataFolder: () => call<void>('open_data_folder'),
+}

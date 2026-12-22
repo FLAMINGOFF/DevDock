@@ -1,0 +1,450 @@
+/* 颜色、文字和通用控件。颜色取自 docs/prototype.html，跟随系统的浅色或深色。 */
+
+:root {
+  color-scheme: light dark;
+  --base: light-dark(#fff, #181b22);
+  --rail: light-dark(#f6f7fa, #14171d);
+  --text: light-dark(#172336, #ecf0f7);
+  --sub: light-dark(#56647a, #a8b6cb);
+  --line: light-dark(#dfe4ec, #343b49);
+  --soft: light-dark(#edf2ff, #243452);
+  --ink: light-dark(#294fc6, #a3bdff);
+  --ok: light-dark(#127153, #7cdcb6);
+  --warn: light-dark(#924917, #ffbe7d);
+  --red: light-dark(#b5424a, #ff9a93);
+  --action: light-dark(#2b52cc, #acc2ff);
+  --on: light-dark(#fff, #122649);
+  --hover: color-mix(in srgb, var(--sub) 9%, var(--base));
+  font:
+    14px / 1.55 "Segoe UI",
+    "Microsoft YaHei UI",
+    "PingFang SC",
+    "Noto Sans CJK SC",
+    sans-serif;
+  background: var(--base);
+  color: var(--text);
+}
+
+* {
+  box-sizing: border-box;
+  min-width: 0;
+}
+
+body,
+h1,
+h2,
+h3,
+p,
+ul,
+dl,
+dd,
+pre,
+fieldset {
+  margin: 0;
+  padding: 0;
+}
+
+ul {
+  list-style: none;
+}
+
+fieldset {
+  border: 0;
+}
+
+h1 {
+  font-size: 21px;
+  font-weight: 660;
+  line-height: 1.4;
+  letter-spacing: -0.4px;
+}
+
+h2 {
+  font-size: 15px;
+  font-weight: 620;
+}
+
+h3 {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+b {
+  font-weight: 620;
+}
+
+code,
+pre,
+.lines {
+  font:
+    12px / 1.6 Consolas,
+    "SFMono-Regular",
+    "Noto Sans Mono CJK SC",
+    monospace;
+}
+
+svg {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  vertical-align: -3px;
+}
+
+button,
+input,
+select,
+textarea {
+  font: inherit;
+  color: inherit;
+}
+
+button {
+  padding: 0;
+  border: 0;
+  background: none;
+  text-align: left;
+  cursor: pointer;
+}
+
+button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+button[aria-busy="true"] {
+  cursor: progress;
+}
+
+:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 1px;
+}
+
+input:not([type="checkbox"], [type="radio"]),
+select,
+textarea {
+  width: 100%;
+  padding: 6px 9px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--base);
+}
+
+input[type="checkbox"],
+input[type="radio"] {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  accent-color: var(--action);
+}
+
+select {
+  height: 34px;
+  padding-block: 0;
+}
+
+textarea {
+  resize: vertical;
+}
+
+/* 文字 */
+
+.cap {
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--sub);
+}
+
+.yes {
+  color: var(--ok);
+}
+
+.strong {
+  color: var(--ink);
+}
+
+.warn {
+  color: var(--warn);
+}
+
+.no {
+  color: var(--red);
+}
+
+.clip {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+.lines {
+  display: inline-flex;
+  gap: 8px;
+  font-variant-numeric: tabular-nums;
+}
+
+.tag {
+  flex: none;
+  font-size: 12px;
+  font-weight: 540;
+}
+
+.tag:not(.yes, .strong, .warn, .no) {
+  color: var(--sub);
+}
+
+.badge {
+  padding: 0 6px;
+  border-radius: 9px;
+  background: var(--soft);
+  color: var(--ink);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* 排列 */
+
+.grow {
+  flex: 1;
+}
+
+.line,
+.bar,
+.facts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.line {
+  justify-content: space-between;
+}
+
+.facts {
+  align-items: baseline;
+  gap: 2px 12px;
+}
+
+.line > .facts {
+  font-size: 13px;
+}
+
+.end {
+  justify-content: flex-end;
+}
+
+.stack-tight {
+  display: grid;
+  gap: 10px;
+}
+
+.pairs {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 5px 14px;
+}
+
+.pairs dt {
+  color: var(--sub);
+  font-size: 13px;
+}
+
+/* 控件 */
+
+.act {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 6px 11px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--base);
+  font-size: 13px;
+  font-weight: 550;
+}
+
+.act:hover:enabled,
+.icon-act:hover:enabled {
+  background: var(--hover);
+  color: var(--ink);
+}
+
+.act.primary {
+  border-color: var(--action);
+  background: var(--action);
+  color: var(--on);
+}
+
+.act.danger {
+  border-color: var(--red);
+  color: var(--red);
+}
+
+.act.primary:hover:enabled {
+  background: var(--action);
+  color: var(--on);
+  filter: brightness(1.1);
+}
+
+.act svg {
+  width: 14px;
+  height: 14px;
+}
+
+.icon-act {
+  display: inline-grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 7px;
+  color: var(--sub);
+}
+
+.link {
+  color: var(--ink);
+}
+
+.link:hover {
+  text-decoration: underline;
+}
+
+.field {
+  display: grid;
+  gap: 5px;
+  font-size: 13px;
+  color: var(--sub);
+}
+
+.field > * {
+  color: var(--text);
+}
+
+.check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+}
+
+/* 容器 */
+
+.sheet {
+  display: grid;
+  align-content: start;
+  gap: 12px;
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+
+.note,
+.path,
+.problem {
+  padding: 9px 12px;
+  border-radius: 7px;
+  background: var(--rail);
+  font-size: 13px;
+}
+
+.path {
+  flex-wrap: nowrap;
+}
+
+.problem {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: start;
+  gap: 8px 10px;
+  width: 100%;
+  border: 1px solid color-mix(in srgb, var(--warn) 45%, var(--line));
+}
+
+.problem > svg {
+  margin-top: 2px;
+  color: var(--warn);
+}
+
+.problem > .bar {
+  grid-column: 2;
+}
+
+.problem > .bar:empty {
+  display: none;
+}
+
+.empty {
+  padding: 26px 16px;
+  color: var(--sub);
+}
+
+.rows > * + * {
+  border-top: 1px solid var(--line);
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 2px;
+  font-size: 13px;
+}
+
+.row > svg {
+  color: var(--sub);
+}
+
+.wrap {
+  flex-wrap: wrap;
+}
+
+.wrap > .grow {
+  flex-basis: 220px;
+}
+
+details > summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+  list-style: none;
+}
+
+details > summary > svg {
+  color: var(--sub);
+}
+
+details[open] > summary > svg {
+  rotate: 90deg;
+}
+
+dialog {
+  width: min(560px, calc(100vw - 24px));
+  max-height: calc(100vh - 40px);
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--base);
+  color: var(--text);
+  box-shadow: 0 18px 50px rgb(0 0 0 / 28%);
+}
+
+dialog::backdrop {
+  background: rgb(10 14 22 / 38%);
+}
+
+.dialog {
+  display: grid;
+  gap: 14px;
+  padding: 18px;
+}

@@ -1,0 +1,245 @@
+import { screen, waitFor, within } from '@testing-library/react'
+import { expect, test } from 'vitest'
+import type { ScanReport } from '../../bridge/types'
+import { Desk, failure } from '../../test/desk'
+import { card, NOW, overview, project, root, tree } from '../../test/fixtures'
+
+function report(change: Partial<ScanReport> = {}): ScanReport {
+  return {
+    rootId: root.id,
+    generation: 1,
+    finishedMs: NOW,
+    completeness: 'complete',
+    projects: [],
+    folders: [],
+    skipped: [],
+    missing: [],
+    issues: [],
+    ...change,
+  }
+}
+
+async function open(desk: Desk, name: string) {
+  const user = desk.open()
+  const rail = await screen.findByRole('navigation', { name: '项目与书签' })
+  await user.click(within(rail).getByRole('button', { name }))
+  await screen.findByRole('heading', { name, level: 1 })
+  return user
+}
+
+test('第一次启动：添加工作区并显示扫描进度，取消选择则什么也不做', async () => {
+  const desk = new Desk({ overview: overview({ roots: [], projects: [] }) })
+  desk.on('pick_root', () => null)
+  const user = desk.open()
+  const add = await screen.findByRole('button', { name: '添加工作区' })
+  await user.click(add)
+  await waitFor(() => expect(add).toBeEnabled())
+  expect(desk.got('scan_root')).toEqual([])
+
+  let latest: ScanReport | null = null
+  let finish = () => {}
+  desk.on('scan_report', () => latest)
+  desk.on('pick_root', () => {
+    desk.overview = overview({ roots: [{ ...root, scanning: true }], projects: [] })
+    return root.id
+  })
+  desk.on('scan_root', ({ onEvent }) => {
+    void desk.tell({ kind: 'scan', rootId: root.id, running: true })
+    onEvent.onmessage({ kind: 'progress', generation: 1, folders: 1200, projects: 3 })
+    return new Promise<void>(resolve => {
+      finish = resolve
+    })
+  })
+  await user.click(add)
+  expect(await screen.findByText(/已查看 1,200 个目录，找到 3 个项目/)).toBeVisible()
+
+  desk.overview = overview({ projects: [card({ gitAccess: 'ask' })] })
+  latest = report({
+    projects: [
+      {
+        projectId: 'harbor',
+        name: 'Harbor',
+        rel: 'Harbor',
+        markers: ['git', 'go'],
+        gitAccess: 'ask',
+        linked: ['Harbor-hotfix'],
+      },
+    ],
+  })
+  finish()
+  await desk.tell({ kind: 'scan', rootId: root.id, running: false })
+  expect(await screen.findByText('另有 1 个工作树目录')).toBeVisible()
+  expect(screen.getByRole('button', { name: '重新扫描' })).toBeEnabled()
+})
+
+test('扫描途中目录又变了，由新的一轮给出结果，不当作出错', async () => {
+  const desk = new Desk()
+  const user = desk.open()
+  await user.click(await screen.findByRole('button', { name: 'work' }))
+  desk.on('scan_root', () => {
+    throw failure('CANCELLED', '已开始新的扫描，本次结果不再写入。')
+  })
+  await user.click(await screen.findByRole('button', { name: '重新扫描' }))
+  expect(desk.got('scan_root')).toHaveLength(1)
+  expect(screen.queryByRole('alert')).toBeNull()
+
+  desk.on('scan_root', () => {
+    throw failure('ACCESS_DENIED', '工作区暂时无法访问。')
+  })
+  await user.click(screen.getByRole('button', { name: '重新扫描' }))
+  expect(await screen.findByRole('alert')).toHaveTextContent('工作区暂时无法访问。')
+})
+
+test('得到许可之前不查询仓库', async () => {
+  const asking = card({ gitAccess: 'ask', worktrees: 0, branch: null, head: null })
+  const desk = new Desk({ view: project({ project: asking, worktrees: [], commits: [] }) })
+  desk.on('set_git_access', ({ projectId }) => {
+    desk.view = project()
+    return { projectId, issue: null }
+  })
+  const user = await open(desk, 'Harbor')
+  const allow = await screen.findByRole('button', { name: '允许读取 Git' })
+  const queries = ['refresh_project', 'worktree_status', 'local_changes', 'history']
+  expect(queries.flatMap(command => desk.got(command))).toEqual([])
+  expect(screen.queryByRole('navigation', { name: '项目内容' })).toBeNull()
+
+  await user.click(allow)
+  expect(desk.got('set_git_access')).toEqual([
+    { space: 'local', projectId: 'harbor', allowed: true },
+  ])
+  await desk.tell({ kind: 'project', projectId: 'harbor' })
+  expect(await screen.findByRole('navigation', { name: '项目内容' })).toBeVisible()
+  await waitFor(() => expect(desk.got('refresh_project')).toHaveLength(1))
+})
+
+test('许可已经保存但读不到仓库时说明原因，并能去设置 Git', async () => {
+  const desk = new Desk({ overview: overview({ projects: [card({ gitAccess: 'ask' })] }) })
+  desk.on('scan_report', () =>
+    report({
+      projects: [
+        {
+          projectId: 'harbor',
+          name: 'Harbor',
+          rel: 'Harbor',
+          markers: ['git'],
+          gitAccess: 'ask',
+          linked: [],
+        },
+      ],
+    }),
+  )
+  desk.on('set_git_access', ({ projectId }) => ({
+    projectId,
+    issue: failure('GIT_MISSING', '没有找到 Git。'),
+  }))
+  desk.on('tools', () => ({
+    git: { program: null, custom: false, version: null, issue: null },
+    editor: null,
+    editors: [],
+  }))
+  const user = desk.open()
+  await user.click(await screen.findByRole('button', { name: 'work' }))
+  await user.click(await screen.findByRole('button', { name: '允许读取 Harbor 的 Git 状态' }))
+  expect(await screen.findByRole('alert')).toHaveTextContent('没有找到 Git。')
+  await user.click(screen.getByRole('button', { name: '设置 Git' }))
+  expect(await screen.findByRole('heading', { name: '设置' })).toBeVisible()
+})
+
+test('普通目录列出文件，不出现分支、提交和改动', async () => {
+  const notes = card({ name: '笔记', markers: [], branch: null, head: null, worktrees: 0 })
+  const entry = { kind: 'file', size: 12, modifiedMs: NOW } as const
+  const desk = new Desk({
+    view: project({
+      project: notes,
+      worktrees: [],
+      commits: [],
+      entries: [
+        { ...entry, name: '计划.md', text: true },
+        { ...entry, name: '图.png', text: false },
+      ],
+    }),
+  })
+  desk.on('preview_file', () => ({
+    text: '# 计划\n<b>先写测试</b>',
+    size: 12,
+    truncated: false,
+    encoding: 'UTF-8',
+  }))
+  const user = await open(desk, '笔记')
+  expect(screen.getByText('普通目录')).toBeVisible()
+  expect(screen.queryByRole('navigation', { name: '项目内容' })).toBeNull()
+  expect(screen.queryByRole('button', { name: '图.png' })).toBeNull()
+
+  await user.click(screen.getByRole('button', { name: '计划.md' }))
+  // 内容只按文字显示，标记不会变成页面元素。
+  expect(await screen.findByText(/<b>先写测试<\/b>/)).toBeVisible()
+  expect(desk.got('refresh_project')).toEqual([])
+})
+
+test('目录移走后，核对新位置再改绑', async () => {
+  const gone = project({ presence: 'missing', worktrees: [tree({ presence: 'missing' })] })
+  const desk = new Desk({ view: gone })
+  const place = { rootId: root.id, rel: '归档/港口', path: 'D:\\work\\归档\\港口' }
+  desk.on('refresh_project', () => {
+    throw failure('PATH_MISSING', '找不到目录')
+  })
+  desk.on('pick_place', () => place)
+  desk.on('preview_relocation', () => ({
+    projectId: 'harbor',
+    oldPath: 'D:\\work\\Harbor',
+    place,
+    sameName: false,
+    commits: { known: 3, total: 4 },
+    materials: 2,
+    merges: '港口',
+  }))
+  const user = await open(desk, 'Harbor')
+  await user.click(await screen.findByRole('button', { name: '选择新位置…' }))
+  const dialog = await screen.findByRole('dialog', { name: '改用这个位置？' })
+  for (const fact of [
+    '记录过的 4 个提交，在新位置找到 3 个。',
+    '目录名和原来不同，请确认是同一个项目。',
+    '旁边 2 份资料会一起改到新位置。',
+    /新位置已经登记为「港口」/,
+  ]) {
+    expect(within(dialog).getByText(fact)).toBeVisible()
+  }
+  expect(desk.got('relocate_project')).toEqual([])
+  await user.click(within(dialog).getByRole('button', { name: '改用新位置' }))
+  expect(desk.got('relocate_project')).toEqual([
+    { space: 'local', projectId: 'harbor', rootId: root.id, rel: '归档/港口' },
+  ])
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+})
+
+test('监听跟随选中的工作树，离开项目时停止', async () => {
+  const hotfix = tree({ id: 'hotfix', path: 'D:\\work\\Harbor-hotfix', main: false, branch: null })
+  const desk = new Desk({ view: project({ worktrees: [tree(), hotfix] }) })
+  const user = await open(desk, 'Harbor')
+  await user.click(await screen.findByRole('button', { name: /^分离 HEAD/ }))
+  await user.click(screen.getByRole('button', { name: '设置' }))
+  await waitFor(() => {
+    const watching = desk.calls
+      .filter(({ command }) => command.endsWith('watch_project'))
+      .map(({ command, args }) => args.worktreeId ?? command)
+    expect(watching).toEqual(['main-tree', 'unwatch_project', 'hotfix', 'unwatch_project'])
+  })
+})
+
+test('核对后发现目录属于另一个仓库时，转到那个项目', async () => {
+  const desk = new Desk({
+    overview: overview({
+      projects: [card(), card({ id: 'hotfix', name: 'Harbor-hotfix' })],
+    }),
+  })
+  desk.on('get_project', ({ projectId }) =>
+    project({
+      project: card(projectId === 'hotfix' ? { id: projectId, name: 'Harbor-hotfix' } : {}),
+    }),
+  )
+  desk.on('refresh_project', () => 'harbor')
+  const user = desk.open()
+  const rail = await screen.findByRole('navigation', { name: '项目与书签' })
+  await user.click(within(rail).getByRole('button', { name: 'Harbor-hotfix' }))
+  expect(await screen.findByRole('heading', { name: 'Harbor', level: 1 })).toBeVisible()
+})
