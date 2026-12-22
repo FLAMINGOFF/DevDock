@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from '@testing-library/react'
+import { act, screen, waitFor, within } from '@testing-library/react'
 import { expect, test, vi } from 'vitest'
 import type { ScanReport } from '../../bridge/types'
 import { Desk, failure } from '../../test/desk'
@@ -219,6 +219,48 @@ test('移除工作区之前列出会删除的记录，有任务在运行时不�
   await user.click(within(dialog).getByRole('button', { name: '移除' }))
   expect(await screen.findByText(`已移除工作区 ${root.path}`)).toBeInTheDocument()
   expect(desk.got('remove_root')).toHaveLength(2)
+})
+
+test('移除工作区或项目的途中去了别处，就留在那里', async () => {
+  const other = card({ id: 'other', name: '别处' })
+  const desk = new Desk({ overview: overview({ projects: [card(), other] }) })
+  desk.on('get_project', ({ projectId }) =>
+    project(projectId === 'other' ? { project: other } : {}),
+  )
+  const usage = { projects: 1, bookmarks: 0, tasks: 0, reviews: 0 }
+  desk.on('root_usage', () => usage)
+  const removing = Promise.withResolvers<void>()
+  const hiding = Promise.withResolvers<void>()
+  desk.on('remove_root', () => removing.promise).on('edit_project', () => hiding.promise)
+  const user = await open(desk, 'Harbor')
+  const rail = within(screen.getByRole('navigation', { name: '项目与书签' }))
+  /** 去另一个项目，打开它的设置。 */
+  const leave = async () => {
+    await user.click(screen.getByRole('button', { name: '取消' }))
+    await user.click(rail.getByRole('button', { name: '别处' }))
+    await user.click(await screen.findByRole('button', { name: '项目设置' }))
+  }
+  const undisturbed = () => {
+    expect(screen.getByRole('heading', { name: '别处', level: 1 })).toBeVisible()
+    expect(screen.getByLabelText('显示名')).toHaveValue('别处')
+  }
+
+  await user.click(await screen.findByRole('button', { name: '项目设置' }))
+  await user.click(screen.getByRole('button', { name: '从列表移除' }))
+  await leave()
+  await act(async () => hiding.resolve())
+  expect(await screen.findByText(/^已从列表移除 Harbor/)).toBeVisible()
+  undisturbed()
+
+  await user.click(screen.getByRole('button', { name: '取消' }))
+  await user.click(rail.getByRole('button', { name: 'work' }))
+  await user.click(await screen.findByRole('button', { name: '移除工作区…' }))
+  await waitFor(() => expect(screen.getByRole('button', { name: '移除' })).toBeEnabled())
+  await user.click(screen.getByRole('button', { name: '移除' }))
+  await leave()
+  await act(async () => removing.resolve())
+  expect(await screen.findByText(`已移除工作区 ${root.path}`)).toBeVisible()
+  undisturbed()
 })
 
 test('目录移走后，核对新位置再改绑', async () => {

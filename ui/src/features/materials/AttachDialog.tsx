@@ -23,18 +23,22 @@ export function AttachDialog({ view, tree, place, onClose }: Props) {
   const [commit, setCommit] = useState<CommitInfo | null>(null)
   const attach = useMutation({
     mutationFn: () => api.attachMaterial(view.project.id, place, commit?.oid ?? null),
-    onSuccess: materialId => {
-      say(`已添加资料 ${baseName(place.path)}`)
-      choose({ tab: 'materials', materialId, file: null })
-      onClose()
-    },
+    onSuccess: () => say(`已添加资料 ${baseName(place.path)}`),
   })
+  const submit = () =>
+    attach.mutate(undefined, {
+      // 等待期间已经关掉对话框或去了别处时，不再改变那里的选择。
+      onSuccess: materialId => {
+        choose({ tab: 'materials', filter: 'all', materialId, file: null })
+        onClose()
+      },
+    })
   return (
     <Dialog
       title="添加资料"
       action={commit ? `关联到 ${commit.short}` : '先添加，以后再选版本'}
       busy={attach.isPending}
-      onConfirm={() => attach.mutate()}
+      onConfirm={submit}
       onClose={onClose}
     >
       <p>

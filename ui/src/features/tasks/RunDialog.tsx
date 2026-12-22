@@ -37,10 +37,7 @@ export function RunDialog({ task, onEdit, onClose }: Props) {
   })
   const start = useMutation({
     mutationFn: (planId: PlanId) => api.startRun(planId),
-    onSuccess: run => {
-      say(`${run.name} 已启动`)
-      onClose()
-    },
+    onSuccess: run => say(`${run.name} 已启动`),
     // 预览已经用过或失效，取一份新的给用户核对。
     onError: () => void plan.refetch(),
   })
@@ -59,7 +56,7 @@ export function RunDialog({ task, onEdit, onClose }: Props) {
       action={verb}
       busy={start.isPending}
       disabled={!planId || typing || plan.isFetching}
-      onConfirm={() => planId && start.mutate(planId)}
+      onConfirm={() => planId && start.mutate(planId, { onSuccess: onClose })}
       onClose={onClose}
     >
       {!data && !plan.error && <Loading>正在核对…</Loading>}

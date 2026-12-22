@@ -18,6 +18,7 @@ import { GitAccess, useGitAccess } from './GitAccess'
 import { MARKERS } from './labels'
 import { ProjectSettings } from './ProjectSettings'
 import { Relocate } from './Relocate'
+import { currentTab, currentTree, tabsOf } from './selection'
 import { useRepositoryCheck, useWatch } from './tracking'
 import { Worktrees } from './Worktrees'
 
@@ -39,12 +40,7 @@ function Project({ view, place }: { view: ProjectView; place: ProjectPlace }) {
   const { project, presence } = view
   const git = project.markers.includes('git')
   const allowed = git && project.gitAccess === 'allowed'
-  const tree =
-    view.worktrees.find(tree => tree.id === place.worktreeId) ??
-    view.worktrees.find(tree => tree.main) ??
-    view.worktrees[0] ??
-    null
-
+  const tree = currentTree(view, place)
   const check = useRepositoryCheck(project.id, allowed)
   const failure = check.error ?? view.issue
   // 读不了仓库时也不能监听。问题解决之后重新开始，仓库可能已经换过。
@@ -167,11 +163,6 @@ const TABS: Record<Tab, { name: string; icon: IconName }> = {
   tasks: { name: '任务与服务', icon: 'terminal' },
 }
 
-/** 选中的内容不适用于这个项目时，回到第一个标签。 */
-function shown(tabs: [Tab, ...Tab[]], { tab }: ProjectPlace): Tab {
-  return tabs.includes(tab) ? tab : tabs[0]
-}
-
 function Tabs(props: { tabs: Tab[]; current: Tab; badges?: Partial<Record<Tab, ReactNode>> }) {
   const { tabs, current, badges = {} } = props
   const { choose } = useNavigation()
@@ -193,20 +184,18 @@ function Tabs(props: { tabs: Tab[]; current: Tab; badges?: Partial<Record<Tab, R
   )
 }
 
-const FOLDER: [Tab, ...Tab[]] = ['files', 'tasks']
-
 function Folder({ view, place }: { view: ProjectView; place: ProjectPlace }) {
-  const tab = shown(FOLDER, place)
+  const tab = currentTab(view, place)
   return (
     <>
-      <Tabs tabs={FOLDER} current={tab} />
-      {tab === 'files' && <FolderContents view={view} file={place.file} />}
+      <Tabs tabs={tabsOf(view)} current={tab} />
+      {tab === 'files' && (
+        <FolderContents view={view} file={place.materialId === null ? place.file : null} />
+      )}
       {tab === 'tasks' && <TasksTab view={view} tree={null} place={place} />}
     </>
   )
 }
-
-const REPOSITORY: [Tab, ...Tab[]] = ['materials', 'compare', 'changes', 'tasks']
 
 function Repository(props: {
   view: ProjectView
@@ -216,7 +205,7 @@ function Repository(props: {
   children: ReactNode
 }) {
   const { view, tree, place, failure, children } = props
-  const tab = shown(REPOSITORY, place)
+  const tab = currentTab(view, place)
   const lost = place.worktreeId !== null && tree !== null && tree.id !== place.worktreeId
   return (
     <>
@@ -229,7 +218,7 @@ function Repository(props: {
       )}
       <Worktrees view={view} selected={tree} />
       <Tabs
-        tabs={REPOSITORY}
+        tabs={tabsOf(view)}
         current={tab}
         badges={{
           materials: <Badge value={active(view)} />,

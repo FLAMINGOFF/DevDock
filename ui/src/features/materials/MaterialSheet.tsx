@@ -53,20 +53,27 @@ export function MaterialSheet({ view, tree, material, chosen, file, next }: Prop
         { state: material.state, oid: material.oid },
         decision,
       ),
-    onSuccess: (_, decision) => {
-      say(`${DONE[decision.kind]} · ${material.title ?? material.folder}`)
-      if (decision.kind === 'ignore') choose({ materialId: next?.id ?? null, file: null })
-      else choose({ materialId: material.id })
-      setPicking(false)
-    },
+    onSuccess: (_, decision) =>
+      say(`${DONE[decision.kind]} · ${material.title ?? material.folder}`),
   })
+  const decide = (decision: ReviewDecision) => {
+    // 正在处理的就是用户选中的这一份，之后列表怎样变化都不会换成别的。
+    choose({ materialId: material.id, file })
+    review.mutate(decision, {
+      // 回应到达之前已经去看别的资料或项目时，这一段不会执行，不影响那边的选择。
+      onSuccess: () => {
+        if (decision.kind === 'ignore') choose({ materialId: next?.id ?? null, file: null })
+        setPicking(false)
+      },
+    })
+  }
   const target = (file: string | null): OpenTarget => ({
     kind: 'material',
     projectId,
     materialId: material.id,
     file,
   })
-  const confirm = (oid: string) => review.mutate({ kind: 'confirm', oid })
+  const confirm = (oid: string) => decide({ kind: 'confirm', oid })
 
   const sheet = useRef<HTMLElement>(null)
   useEffect(() => {
@@ -93,7 +100,7 @@ export function MaterialSheet({ view, tree, material, chosen, file, next }: Prop
         <Decisions
           material={material}
           busy={review.isPending}
-          onDecide={review.mutate}
+          onDecide={decide}
           onPick={() => setPicking(true)}
         />
         {material.oid && (

@@ -15,12 +15,15 @@ import type {
 
 export type Tab = 'files' | 'materials' | 'compare' | 'changes' | 'tasks'
 
+export type MaterialFilter = 'all' | 'current' | 'pending' | 'ignored'
+
 /** 项目页里的选择。为空的项由页面采用默认值。 */
 export interface ProjectPlace {
   page: 'project'
   projectId: ProjectId
   tab: Tab
   worktreeId: WorktreeId | null
+  filter: MaterialFilter
   materialId: MaterialId | null
   /** 正在预览的文件。选中资料时位于资料目录，否则位于项目目录。 */
   file: string | null
@@ -71,7 +74,9 @@ export function useNavigationState(): Navigation {
     const openProject = (projectId: ProjectId, choice?: Partial<ProjectPlace>) => {
       // 记录失败只影响排序，不必打断用户。
       api.openProject(projectId).catch(() => {})
-      setView({ ...(places.current.get(projectId) ?? blank(projectId)), ...choice })
+      const place = places.current.get(projectId) ?? blank(projectId)
+      // 直接去看某一项时列出全部资料，它就不会被上次的筛选挡在列表外面。
+      setView(choice ? { ...place, filter: 'all', ...choice } : place)
     }
     return {
       go: setView,
@@ -93,6 +98,7 @@ function blank(projectId: ProjectId): ProjectPlace {
     projectId,
     tab: 'materials',
     worktreeId: null,
+    filter: 'all',
     materialId: null,
     file: null,
     from: null,

@@ -20,13 +20,17 @@ export function ProjectSettings(props: { project: ProjectCard; onClose: () => vo
   const edit = useMutation({
     mutationFn: (edit: ProjectEdit) => api.editProject(project.id, edit),
     onSuccess: (_, edit) => {
-      if (edit.hidden) {
-        say(`已从列表移除 ${project.name}，可以在扫描结果中恢复`)
-        go({ page: 'home' })
-      }
-      onClose()
+      if (edit.hidden) say(`已从列表移除 ${project.name}，可以在扫描结果中恢复`)
     },
   })
+  const submit = (change: ProjectEdit) =>
+    edit.mutate(change, {
+      // 等待期间已经关掉对话框或去了别处时，留在那里。
+      onSuccess: () => {
+        if (change.hidden) go({ page: 'home' })
+        onClose()
+      },
+    })
   const failure = edit.error ?? access.error
   return (
     <Dialog
@@ -34,7 +38,7 @@ export function ProjectSettings(props: { project: ProjectCard; onClose: () => vo
       action="保存"
       busy={edit.isPending}
       disabled={name.trim() === ''}
-      onConfirm={() => edit.mutate({ name, pinned })}
+      onConfirm={() => submit({ name, pinned })}
       onClose={onClose}
     >
       <label className="field">
@@ -65,7 +69,7 @@ export function ProjectSettings(props: { project: ProjectCard; onClose: () => vo
         )}
         <div className="line">
           <span className="cap">移除后不再显示，磁盘上的文件、书签和资料关联都保留。</span>
-          <Button busy={edit.isPending} onClick={() => edit.mutate({ hidden: true })}>
+          <Button busy={edit.isPending} onClick={() => submit({ hidden: true })}>
             从列表移除
           </Button>
         </div>

@@ -27,12 +27,16 @@ export function TaskEditor({ view, draft, onClose }: Props) {
       const { name, worktreeId } = form
       return api.saveTask({ ...draft, name, worktreeId, spec: toSpec(form) })
     },
-    onSuccess: taskId => {
-      say(`已保存任务 ${form.name.trim()}`)
-      choose({ taskId, worktreeId: form.worktreeId })
-      onClose()
-    },
+    onSuccess: () => say(`已保存任务 ${form.name.trim()}`),
   })
+  const submit = () =>
+    save.mutate(undefined, {
+      // 等待期间已经关掉对话框或去了别处时，不再改变那里的选择。
+      onSuccess: taskId => {
+        choose({ taskId, worktreeId: form.worktreeId })
+        onClose()
+      },
+    })
   const text = (field: keyof Form) => ({
     value: String(form[field] ?? ''),
     onChange: (event: ChangeEvent<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>) =>
@@ -46,7 +50,7 @@ export function TaskEditor({ view, draft, onClose }: Props) {
       action="保存"
       busy={save.isPending}
       disabled={form.name.trim() === '' || form.program.trim() === ''}
-      onConfirm={() => save.mutate()}
+      onConfirm={submit}
       onClose={onClose}
     >
       <label className="field">

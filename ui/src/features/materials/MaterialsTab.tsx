@@ -1,6 +1,6 @@
 import { useMutation } from '@tanstack/react-query'
 import { useState } from 'react'
-import { type ProjectPlace, useNavigation } from '../../app/navigation'
+import { type MaterialFilter, type ProjectPlace, useNavigation } from '../../app/navigation'
 import { useSpace } from '../../bridge/space'
 import type {
   CommitInfo,
@@ -15,12 +15,11 @@ import { Tag, Time } from '../../components/bits'
 import { count, shortOid } from '../../components/format'
 import { Icon } from '../../components/Icon'
 import { Problem } from '../../components/Problem'
+import { currentFile, currentMaterial, passes } from '../projects/selection'
 import { AttachDialog } from './AttachDialog'
 import { MaterialSheet } from './MaterialSheet'
 
-type Filter = 'all' | 'current' | 'pending' | 'ignored'
-
-const FILTERS: [Filter, string][] = [
+const FILTERS: [MaterialFilter, string][] = [
   ['all', '全部'],
   ['current', '当前版本'],
   ['pending', '待确认'],
@@ -35,12 +34,10 @@ interface Props {
 
 export function MaterialsTab({ view, tree, place }: Props) {
   const { choose } = useNavigation()
-  const [filter, setFilter] = useState<Filter>('all')
+  const { filter } = place
   const head = tree?.head ?? null
   const shown = view.materials.filter(material => passes(filter, material, head))
-  // 用户明确选中的资料始终显示，即使处理之后已经不在当前筛选里。
-  const selected =
-    view.materials.find(material => material.id === place.materialId) ?? shown[0] ?? null
+  const selected = currentMaterial(view, tree, place)
   return (
     <>
       <div className="line">
@@ -53,10 +50,7 @@ export function MaterialsTab({ view, tree, place }: Props) {
                 key={value}
                 type="button"
                 aria-pressed={filter === value}
-                onClick={() => {
-                  setFilter(value)
-                  choose({ materialId: null, file: null })
-                }}
+                onClick={() => choose({ filter: value, materialId: null, file: null })}
               >
                 {name} {count(size)}
               </button>
@@ -86,26 +80,13 @@ export function MaterialsTab({ view, tree, place }: Props) {
             tree={tree}
             material={selected}
             chosen={selected.id === place.materialId}
-            file={place.file}
+            file={currentFile(selected, place)}
             next={neighbour(shown, selected)}
           />
         </div>
       )}
     </>
   )
-}
-
-function passes(filter: Filter, material: MaterialView, head: Oid | null): boolean {
-  switch (filter) {
-    case 'all':
-      return material.state !== 'ignored'
-    case 'current':
-      return material.state !== 'ignored' && material.oid !== null && material.oid === head
-    case 'pending':
-      return material.state === 'candidate'
-    case 'ignored':
-      return material.state === 'ignored'
-  }
 }
 
 /** 核心已经按提交排好顺序，这里只把相邻的同一提交归到一起。 */
@@ -183,7 +164,7 @@ export function StateTag({ material }: { material: MaterialView }) {
   return material.oid ? <Tag tone="strong">待确认</Tag> : <Tag tone="warn">未解析</Tag>
 }
 
-function Empty({ filter, view }: { filter: Filter; view: ProjectView }) {
+function Empty({ filter, view }: { filter: MaterialFilter; view: ProjectView }) {
   const name = FILTERS.find(([value]) => value === filter)?.[1]
   return (
     <p className="empty">

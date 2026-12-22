@@ -220,19 +220,23 @@ function DeleteTask({ task, onClose }: { task: TaskView; onClose: () => void }) 
   const { say } = useNotice()
   const remove = useMutation({
     mutationFn: () => api.deleteTask(task.id),
-    onSuccess: () => {
-      say(`已删除任务 ${task.name}`)
-      choose({ taskId: null })
-      onClose()
-    },
+    onSuccess: () => say(`已删除任务 ${task.name}`),
   })
+  const submit = () =>
+    remove.mutate(undefined, {
+      // 等待期间已经关掉对话框或去了别处时，不再改变那里的选择。
+      onSuccess: () => {
+        choose({ taskId: null })
+        onClose()
+      },
+    })
   return (
     <Dialog
       title={`删除任务「${task.name}」？`}
       action="删除"
       danger
       busy={remove.isPending}
-      onConfirm={() => remove.mutate()}
+      onConfirm={submit}
       onClose={onClose}
     >
       <p>

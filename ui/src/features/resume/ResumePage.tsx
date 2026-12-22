@@ -43,10 +43,7 @@ function Plan({ plan }: { plan: ResumePlan }) {
   const { projectId, worktreeId } = bookmark
   const remove = useMutation({
     mutationFn: () => api.deleteBookmark(bookmark.id),
-    onSuccess: () => {
-      say('已删除书签')
-      go({ page: 'home' })
-    },
+    onSuccess: () => say('已删除书签'),
   })
   const present = directory.presence === 'present'
   const place: Partial<ProjectPlace> = {
@@ -119,7 +116,11 @@ function Plan({ plan }: { plan: ResumePlan }) {
         >
           用编辑器打开目录
         </Button>
-        <Button busy={remove.isPending} onClick={() => remove.mutate()}>
+        <Button
+          busy={remove.isPending}
+          // 等待期间已经去了别处时，留在那里。
+          onClick={() => remove.mutate(undefined, { onSuccess: () => go({ page: 'home' }) })}
+        >
           删除书签
         </Button>
       </div>

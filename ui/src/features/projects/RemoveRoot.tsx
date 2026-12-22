@@ -19,12 +19,16 @@ export function RemoveRoot({ root, onClose }: { root: RootView; onClose: () => v
   })
   const remove = useMutation({
     mutationFn: () => api.removeRoot(root.id),
-    onSuccess: () => {
-      say(`已移除工作区 ${root.path}`)
-      go({ page: 'home' })
-      onClose()
-    },
+    onSuccess: () => say(`已移除工作区 ${root.path}`),
   })
+  const submit = () =>
+    remove.mutate(undefined, {
+      // 等待期间已经关掉对话框或去了别处时，留在那里。
+      onSuccess: () => {
+        go({ page: 'home' })
+        onClose()
+      },
+    })
   const failure = usage.error ?? remove.error
   return (
     <Dialog
@@ -33,7 +37,7 @@ export function RemoveRoot({ root, onClose }: { root: RootView; onClose: () => v
       danger
       busy={remove.isPending}
       disabled={!usage.data}
-      onConfirm={() => remove.mutate()}
+      onConfirm={submit}
       onClose={onClose}
     >
       <p>

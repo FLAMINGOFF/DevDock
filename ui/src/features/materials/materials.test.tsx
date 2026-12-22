@@ -1,8 +1,8 @@
-import { screen, waitFor, within } from '@testing-library/react'
+import { act, screen, waitFor, within } from '@testing-library/react'
 import { expect, test } from 'vitest'
 import type { MaterialView, ReviewDecision } from '../../bridge/types'
 import { Desk, failure } from '../../test/desk'
-import { commit, detail, material, NOW, oid, project } from '../../test/fixtures'
+import { card, commit, detail, material, NOW, oid, overview, project } from '../../test/fixtures'
 
 const first = material({ id: 'first', folder: 'Harbor-review-bbbbbbb', title: '审查报告' })
 const second = material({ id: 'second', folder: 'Harbor-test-bbbbbbb', title: '测试记录' })
@@ -86,6 +86,44 @@ test('忽略正在预览的资料之后，不去下一份里找同名的文件',
   expect(desk.got('preview_file').map(({ target }) => target.materialId)).not.toContain('second')
 })
 
+test.each(['确认关联', '忽略建议'])('「%s」的回应迟到时，正在看的资料和文件不变', async action => {
+  const third = material({ id: 'third', folder: 'Harbor-notes-bbbbbbb', title: '会议记录' })
+  const harbor = project({ materials: [first, second, third] })
+  const meadow = project({ project: card({ id: 'meadow', name: 'Meadow' }), materials: [second] })
+  const desk = new Desk({
+    view: harbor,
+    overview: overview({ projects: [harbor.project, meadow.project] }),
+  })
+  // 两份资料里有同名的文件，换过去就会重新读取。
+  const file = { name: '报告.md', kind: 'file', size: 6, modifiedMs: NOW, text: true } as const
+  const late = Promise.withResolvers<void>()
+  desk.on('get_project', ({ projectId }) => (projectId === 'meadow' ? meadow : harbor))
+  desk.on('get_material', ({ materialId }) =>
+    detail(materialId === 'third' ? third : materialId === 'first' ? first : second, {
+      entries: [file],
+    }),
+  )
+  desk.on('preview_file', () => ({ text: '结论', size: 6, truncated: false, encoding: 'UTF-8' }))
+  desk.on('review_material', () => late.promise)
+  const user = await open(desk)
+  await user.click(await screen.findByRole('button', { name: action }))
+  await user.click(screen.getByRole('button', { name: /^会议记录/ }))
+  await user.click(await screen.findByRole('button', { name: '报告.md' }))
+  expect(await screen.findByText('结论')).toBeVisible()
+  // 在同一个项目里换了资料，在另一个项目里也处理了一份，然后回来。
+  const rail = within(screen.getByRole('navigation', { name: '项目与书签' }))
+  await user.click(rail.getByRole('button', { name: 'Meadow' }))
+  await user.click(await screen.findByRole('button', { name: action }))
+  await user.click(rail.getByRole('button', { name: 'Harbor' }))
+  await screen.findByText('结论')
+  await act(async () => late.resolve())
+  expect(await screen.findByText(/^已(确认|忽略) · 测试记录$/)).toBeVisible()
+  expect(within(screen.getByRole('article')).getByRole('heading')).toHaveTextContent('会议记录')
+  expect(screen.getByText('结论')).toBeVisible()
+  const read = desk.got('preview_file').map(({ target }) => target.materialId)
+  expect(new Set(read)).toEqual(new Set(['third']))
+})
+
 test('资料在这期间变过时不写入，并说明原因', async () => {
   const desk = new Desk({ view: project({ materials: [first] }) })
   desk.on('review_material', () => {
@@ -113,9 +151,10 @@ test('短号有歧义时列出全部可能，由用户选择', async () => {
   expect(desk.got('review_material')[0].decision).toEqual({ kind: 'confirm', oid: oid('d') })
 })
 
+const place = { rootId: 'root', rel: '会议记录', path: 'D:\\work\\会议记录' }
+
 test('手工添加的资料可以先不选版本', async () => {
   const desk = new Desk()
-  const place = { rootId: 'root', rel: '会议记录', path: 'D:\\work\\会议记录' }
   desk.on('pick_place', () => place)
   desk.on('attach_material', () => 'notes')
   const user = await open(desk)
@@ -127,4 +166,25 @@ test('手工添加的资料可以先不选版本', async () => {
     { space: 'local', projectId: 'harbor', rootId: 'root', rel: '会议记录', oid: null },
   ])
   expect(screen.getByText('已添加资料 会议记录')).toBeVisible()
+})
+
+test('添加资料的途中关掉对话框，迟到的结果不改变选择，也不关掉新打开的', async () => {
+  const desk = new Desk({ view: project({ materials: [first, second] }) })
+  const late = Promise.withResolvers<string>()
+  desk.on('pick_place', () => place)
+  desk.on('attach_material', () => late.promise)
+  const user = await open(desk)
+  const start = async () => {
+    await user.click(screen.getByRole('button', { name: '添加资料…' }))
+    return within(await screen.findByRole('dialog', { name: '添加资料' }))
+  }
+  await user.click(screen.getByRole('button', { name: /^测试记录/ }))
+  const dialog = await start()
+  await user.click(dialog.getByRole('button', { name: '先添加，以后再选版本' }))
+  await user.click(dialog.getByRole('button', { name: '取消' }))
+  await start()
+  await act(async () => late.resolve('first'))
+  expect(await screen.findByText('已添加资料 会议记录')).toBeVisible()
+  expect(screen.getByRole('dialog', { name: '添加资料' })).toBeVisible()
+  expect(within(screen.getByRole('article')).getByRole('heading')).toHaveTextContent('测试记录')
 })

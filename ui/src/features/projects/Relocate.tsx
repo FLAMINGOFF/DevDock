@@ -43,10 +43,7 @@ function ConfirmMove(props: { preview: RelocationPreview; onClose: () => void })
   const { say } = useNotice()
   const move = useMutation({
     mutationFn: () => api.relocateProject(preview.projectId, preview.place),
-    onSuccess: () => {
-      say(`已改到 ${preview.place.path}`)
-      onClose()
-    },
+    onSuccess: () => say(`已改到 ${preview.place.path}`),
   })
   const { commits } = preview
   return (
@@ -54,7 +51,7 @@ function ConfirmMove(props: { preview: RelocationPreview; onClose: () => void })
       title="改用这个位置？"
       action="改用新位置"
       busy={move.isPending}
-      onConfirm={() => move.mutate()}
+      onConfirm={() => move.mutate(undefined, { onSuccess: onClose })}
       onClose={onClose}
     >
       <dl className="pairs">

@@ -291,6 +291,61 @@ test('结束后保留输出，说明原因和一并结束的程序', async () =>
   expect(screen.getByText('第 1 版')).toBeVisible()
 })
 
+test('保存、启动、删除的途中关掉对话框，迟到的结果不再改变选择', async () => {
+  const desk = withTasks(task(), task({ id: 'other', name: '别的任务' }))
+  const saving = Promise.withResolvers<string>()
+  const starting = Promise.withResolvers<RunView>()
+  const removing = Promise.withResolvers<void>()
+  desk
+    .on('save_task', () => saving.promise)
+    .on('prepare_run', () => preview())
+    .on('start_run', () => starting.promise)
+    .on('delete_task', () => removing.promise)
+  const user = await open(desk)
+  const cancel = () => user.click(screen.getByRole('button', { name: '取消' }))
+  const first = () => user.click(screen.getByRole('button', { name: /^启动演示/ }))
+  const second = async () => {
+    await user.click(screen.getByRole('button', { name: /^别的任务/ }))
+    await user.click(screen.getByRole('button', { name: '编辑任务' }))
+  }
+  /** 正在编辑的还是另一个任务。 */
+  const undisturbed = () => {
+    expect(screen.getByRole('region', { name: '别的任务' })).toBeVisible()
+    const dialog = screen.getByRole('dialog', { name: '编辑任务' })
+    expect(within(dialog).getByLabelText('名称')).toHaveValue('别的任务')
+  }
+  await screen.findByRole('region', { name: '启动演示' })
+
+  await user.click(screen.getByRole('button', { name: '编辑任务' }))
+  await user.click(screen.getByRole('button', { name: '保存' }))
+  await cancel()
+  await second()
+  await act(async () => saving.resolve('demo'))
+  expect(await screen.findByText('已保存任务 启动演示')).toBeVisible()
+  undisturbed()
+
+  await cancel()
+  await first()
+  await user.click(screen.getByRole('button', { name: '启动…' }))
+  await waitFor(() => expect(screen.getByRole('button', { name: '启动' })).toBeEnabled())
+  await user.click(screen.getByRole('button', { name: '启动' }))
+  await cancel()
+  await second()
+  await act(async () => starting.resolve(run()))
+  expect(await screen.findByText('启动演示 已启动')).toBeVisible()
+  undisturbed()
+
+  await cancel()
+  await first()
+  await user.click(screen.getByRole('button', { name: '删除任务' }))
+  await user.click(screen.getByRole('button', { name: '删除' }))
+  await cancel()
+  await second()
+  await act(async () => removing.resolve())
+  expect(await screen.findByText('已删除任务 启动演示')).toBeVisible()
+  undisturbed()
+})
+
 test('切换项目后，从侧栏或首页回到仍在运行的任务', async () => {
   const desk = withTasks(task({ run: run() }))
   desk.overview = overview({ projects: [card(), card({ id: 'other', name: '别处' })] })

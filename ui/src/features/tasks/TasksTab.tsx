@@ -14,6 +14,7 @@ import { Loading, Tag, Time } from '../../components/bits'
 import { count } from '../../components/format'
 import { Icon } from '../../components/Icon'
 import { Problem } from '../../components/Problem'
+import { currentTask, directoryId, isHere } from '../projects/selection'
 import { BLANK } from './form'
 import { endState, runState } from './labels'
 import { TaskEditor } from './TaskEditor'
@@ -36,7 +37,6 @@ export function TasksTab({ view, tree, place }: Props) {
 function Board({ board, view, tree, place }: Props & { board: TaskBoard }) {
   const { tasks, suggestions, scripts } = board
   const [draft, setDraft] = useState<TaskDraft | null>(null)
-  const here = tree?.path ?? view.project.path
   const blank: TaskDraft = {
     seen: null,
     projectId: view.project.id,
@@ -44,10 +44,7 @@ function Board({ board, view, tree, place }: Props & { board: TaskBoard }) {
     name: '',
     spec: BLANK,
   }
-  const selected =
-    tasks.find(task => task.id === place.taskId) ??
-    tasks.find(task => task.directory === here) ??
-    tasks[0]
+  const selected = currentTask(tasks, view, tree, place)
   return (
     <>
       <div className="line">
@@ -59,10 +56,10 @@ function Board({ board, view, tree, place }: Props & { board: TaskBoard }) {
       {selected ? (
         <div className="split">
           <div className="entries">
-            {groups(tasks, here).map(([directory, tasks]) => (
+            {groups(tasks, view, tree).map(({ id, here, tasks }) => (
               <Group
-                key={directory}
-                directory={directory === here ? null : directory}
+                key={id ?? ''}
+                directory={here ? null : (tasks[0]?.directory ?? null)}
                 tasks={tasks}
                 selected={selected.id}
               />
@@ -99,12 +96,12 @@ function plain({ seen, projectId, worktreeId, name, spec }: TaskDraft): TaskDraf
   return { seen, projectId, worktreeId, name, spec }
 }
 
-/** 正在查看的目录排在最前面。 */
-function groups(tasks: TaskView[], here: string): [string, TaskView[]][] {
-  const groups = Object.entries(Object.groupBy(tasks, task => task.directory))
-  return groups
-    .map(([directory, tasks = []]): [string, TaskView[]] => [directory, tasks])
-    .sort(([a], [b]) => Number(b === here) - Number(a === here))
+/** 按绑定的目录分组，正在查看的目录排在最前面。 */
+function groups(tasks: TaskView[], view: ProjectView, tree: WorktreeView | null) {
+  const groups = Map.groupBy(tasks, task => directoryId(view, task.worktreeId))
+  return [...groups]
+    .map(([id, tasks]) => ({ id, tasks, here: tasks.some(task => isHere(view, tree, task)) }))
+    .sort((a, b) => Number(b.here) - Number(a.here))
 }
 
 function Group(props: { directory: string | null; tasks: TaskView[]; selected: string }) {
