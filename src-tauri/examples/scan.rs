@@ -47,7 +47,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         Some(dir) => dir,
         None => {
             let workspace = scratch.path().join("sample");
-            sample::generate(&program.ok_or("生成样例需要系统 Git")?, &workspace)?;
+            sample::generate(&program.ok_or("生成样例需要系统 Git")?, None, &workspace)?;
             sample::register(&app, &workspace).await?;
             workspace
         }

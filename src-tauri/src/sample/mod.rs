@@ -2,6 +2,8 @@
 //!
 //! 样例写在 DevDock 自己的目录里，使用独立的数据文件，与真实项目互不相干。提交由系统 Git
 //! 现场生成，资料目录名取自真实的提交编号，不照抄设计稿里的短号。
+//!
+//! 样例里的服务是随 DevDock 一起构建的 `harbor-demo`，它只监听本机地址，不读写文件。
 
 mod history;
 
@@ -12,7 +14,11 @@ use std::process::{Command, Stdio};
 use std::sync::Arc;
 
 use crate::App;
+use crate::adapters::programs;
+use crate::app::TaskDraft;
+use crate::domain::ids::ProjectId;
 use crate::domain::oid::Oid;
+use crate::domain::task::{Program, Ready, TaskKind, TaskSpec};
 use crate::error::{AppError, AppResult, ErrorCode};
 
 pub const HARBOR: &str = "HarborAPI";
@@ -21,6 +27,9 @@ const FIELD_NOTES: &str = "FieldNotes";
 const NOTICE: &str = "样例说明.txt";
 /// 最先写入、从不删除，用来认出由 DevDock 建立的样例目录。
 const OWNED: &str = ".devdock-sample";
+
+/// 演示服务在样例仓库里的位置，相当于它的构建结果。`.gitignore` 已经排除这个目录。
+const SERVICE: &str = "bin/harbor.exe";
 
 /// 没有任何内容的合法 ZIP 文件。
 const EMPTY_ZIP: [u8; 22] = [
@@ -50,8 +59,17 @@ pub fn clear(dir: &Path) -> AppResult<()> {
     Ok(())
 }
 
+/// 与 DevDock 放在同一目录的演示服务。从源码运行时可能还没有构建。
+pub fn service_program() -> Option<PathBuf> {
+    let own = std::env::current_exe().ok()?;
+    let program = own.with_file_name(programs::file_name("harbor-demo"));
+    program.is_file().then_some(program)
+}
+
 /// 在 `workspace` 生成样例。目录必须不存在或为空，避免覆盖任何已有内容。
-pub fn generate(git: &Path, workspace: &Path) -> AppResult<()> {
+///
+/// 没有给出演示服务时，样例里的任务会提示先构建。
+pub fn generate(git: &Path, service: Option<&Path>, workspace: &Path) -> AppResult<()> {
     std::fs::create_dir_all(workspace)?;
     if std::fs::read_dir(workspace)?.next().is_some() {
         return Err(AppError::invalid("样例目录不是空的，没有写入任何内容。"));
@@ -67,6 +85,11 @@ pub fn generate(git: &Path, workspace: &Path) -> AppResult<()> {
         return Err(AppError::new(ErrorCode::Internal, "样例提交数量不符。"));
     };
     let absent = repo.absent_prefix(head)?;
+    if let Some(service) = service {
+        let copy = repo.dir.join(SERVICE);
+        std::fs::create_dir_all(copy.parent().expect("位于子目录里"))?;
+        std::fs::copy(service, copy)?;
+    }
     let rounds = [
         ("review6", short(head), "第六轮验收报告", true),
         ("review", short(head), "第五轮验收报告", true),
@@ -141,10 +164,58 @@ pub async fn register(app: &App, workspace: &Path) -> AppResult<()> {
             if let Some(issue) = outcome.issue {
                 return Err(issue);
             }
+            add_tasks(app, outcome.project_id).await?;
         }
     }
     for folder in [MAP_GARDEN, FIELD_NOTES] {
         app.register_folder(&root.id, folder).await?;
+    }
+    Ok(())
+}
+
+/// 两个服务使用同一个端口，先后启动就能看到端口冲突。
+async fn add_tasks(app: &App, project_id: ProjectId) -> AppResult<()> {
+    let run = |kind, args: &[&str]| {
+        let program = Program::Worktree {
+            path: SERVICE.into(),
+        };
+        TaskSpec::new(kind, program, args.iter().map(|&arg| arg.into()).collect())
+    };
+    let service = |args| TaskSpec {
+        port: Some(8080),
+        ready: Some(Ready::Http {
+            path: "/health".into(),
+            status: 200,
+            json_equals: [("service", HARBOR), ("status", "ok")]
+                .map(|(field, value)| (field.into(), value.into()))
+                .into(),
+            timeout_ms: 15_000,
+        }),
+        ..run(TaskKind::Service, args)
+    };
+    let listen = "127.0.0.1:{port}";
+    let tasks = [
+        ("演示服务", service(&["demo", "-fast", "-listen", listen])),
+        (
+            "演示服务（启动较慢）",
+            service(&["demo", "-listen", listen]),
+        ),
+        ("运行测试", run(TaskKind::Once, &["test"])),
+    ];
+    let worktree_id = app
+        .worktrees(&project_id)
+        .await?
+        .first()
+        .map(|tree| tree.id.clone());
+    for (name, spec) in tasks {
+        app.save_task(TaskDraft {
+            seen: None,
+            project_id: project_id.clone(),
+            worktree_id: worktree_id.clone(),
+            name: name.into(),
+            spec,
+        })
+        .await?;
     }
     Ok(())
 }

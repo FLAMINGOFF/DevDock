@@ -3,7 +3,7 @@ import { test } from 'node:test'
 import { launch } from './app.mjs'
 import { Workspace } from './workspace.mjs'
 
-test('从样例开始：确认、忽略、保存位置，重启后接着做', async t => {
+test('从样例开始：确认、忽略、保存位置、运行任务，重启后接着做', async t => {
   const workspace = new Workspace()
   let app
   // 先关闭程序。Windows 不允许删除正在使用的文件。
@@ -35,6 +35,13 @@ test('从样例开始：确认、忽略、保存位置，重启后接着做', as
 
   await app.click('版本对比')
   await app.see('个文件发生变化')
+
+  await app.click('任务与服务')
+  await app.click('运行测试')
+  await app.click('运行…')
+  await app.click('运行')
+  await app.see('全部通过（虚构结果）')
+  await app.see('成功')
   await app.close()
 
   app = await launch(workspace.data)

@@ -134,7 +134,8 @@ impl Desk {
         spawn_blocking(move || {
             let (dir, workspace) = target;
             sample::clear(&dir)?;
-            sample::generate(&program, &workspace)
+            let service = sample::service_program();
+            sample::generate(&program, service.as_deref(), &workspace)
         })
         .await
         .map_err(|error| AppError::new(ErrorCode::Internal, error.to_string()))??;

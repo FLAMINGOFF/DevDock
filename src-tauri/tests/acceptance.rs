@@ -64,7 +64,8 @@ async fn g1_seven_folder_sample_is_grouped_as_designed() {
     let bench = Bench::new();
     let git = GitCli::detect();
     let workspace = bench.outside("sample");
-    sample::generate(git.program().unwrap(), &workspace).unwrap();
+    let service = env!("CARGO_BIN_EXE_harbor-demo").as_ref();
+    sample::generate(git.program().unwrap(), Some(service), &workspace).unwrap();
     let app = bench.open();
     sample::register(&app, &workspace).await.unwrap();
 
@@ -136,7 +137,7 @@ async fn g1_sample_never_overwrites_existing_files() {
     let bench = Bench::new();
     let folder = bench.folder("已有内容", &["重要.txt"]);
     let git = GitCli::detect();
-    let error = sample::generate(git.program().unwrap(), &folder).unwrap_err();
+    let error = sample::generate(git.program().unwrap(), None, &folder).unwrap_err();
     assert_eq!(error.code, ErrorCode::InvalidInput);
     assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 1);
 }

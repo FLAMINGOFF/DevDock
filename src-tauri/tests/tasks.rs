@@ -13,6 +13,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU16, Ordering};
 use std::time::{Duration, Instant};
 
+use devdock_core::adapters::git::{GitCli, GitReader};
 use devdock_core::app::{
     Blocker, BookmarkDraft, Occupant, RunFrame, RunPreview, RunView, Stopping, TaskDraft, TaskSeen,
     TaskView,
@@ -22,7 +23,7 @@ use devdock_core::domain::ids::{ProjectId, RootId, RunId, TaskId};
 use devdock_core::domain::log::{LogLine, MAX_LINES};
 use devdock_core::domain::run::{Health, Outcome, Phase, PortSignal};
 use devdock_core::domain::task::{Program, Ready, TaskKind, TaskSpec};
-use devdock_core::{App, AppResult, ErrorCode};
+use devdock_core::{App, AppResult, ErrorCode, sample};
 use support::*;
 
 const DEMO: &str = env!("CARGO_BIN_EXE_harbor-demo");
@@ -51,6 +52,24 @@ impl Harbor {
             bench,
             app,
             root,
+            project,
+        }
+    }
+
+    /// 应用自带的样例。
+    async fn sample() -> Self {
+        let bench = Bench::new();
+        let workspace = bench.outside("sample");
+        let git = GitCli::detect();
+        sample::generate(git.program().unwrap(), Some(DEMO.as_ref()), &workspace).unwrap();
+        until_runnable(&workspace.join(sample::HARBOR).join(PROGRAM));
+        let app = Arc::new(bench.open());
+        sample::register(&app, &workspace).await.unwrap();
+        let project = project_at(&app, sample::HARBOR).await;
+        Self {
+            bench,
+            app,
+            root: project.root_id.clone(),
             project,
         }
     }
@@ -150,9 +169,13 @@ impl Followed {
 fn install(target: &Path) {
     std::fs::create_dir_all(target.parent().unwrap()).unwrap();
     std::fs::copy(DEMO, target).unwrap();
-    // 别的测试可能恰好在这时启动程序，并短暂继承了刚才写文件的句柄，此时还不能运行它。
+    until_runnable(target);
+}
+
+/// 别的测试可能恰好在复制时启动程序，并短暂继承了写文件的句柄，此时还不能运行它。
+fn until_runnable(program: &Path) {
     let deadline = Instant::now() + PATIENCE;
-    while Command::new(target).args(["exit", "0"]).status().is_err() {
+    while Command::new(program).args(["exit", "0"]).status().is_err() {
         assert!(Instant::now() < deadline, "演示程序一直不能运行");
         std::thread::sleep(Duration::from_millis(10));
     }
@@ -723,6 +746,44 @@ async fn quitting_stops_everything_and_accepts_no_new_runs() {
     }
     let refused = harbor.app.start_run(WINDOW, &plan).await;
     assert_eq!(code(refused), ErrorCode::Cancelled);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn sample_tasks_run_and_meet_on_the_same_port() {
+    let harbor = Harbor::sample().await;
+    let board = harbor.app.task_board(&harbor.project.id).await.unwrap();
+    let names: Vec<_> = board.tasks.iter().map(|task| &task.name[..]).collect();
+    assert_eq!(names, ["演示服务", "演示服务（启动较慢）", "运行测试"]);
+    let [fast, slow, test] = &board.tasks[..] else {
+        unreachable!()
+    };
+    assert_eq!(fast.spec.port, slow.spec.port);
+
+    // 样例的端口在测试机器上可能有别的用途，所以换一个。
+    let port = free_port();
+    let plan = harbor.prepare(&fast.id, Some(port)).await.plan_id.unwrap();
+    let first = harbor.app.start_run(WINDOW, &plan).await.unwrap();
+    harbor.until_ready(&first.id).await;
+    let conflict = harbor.prepare(&slow.id, Some(port)).await.blocker;
+    let Some(Blocker::PortBusy {
+        suggestion: Some(other),
+        ..
+    }) = conflict
+    else {
+        panic!("{conflict:?}");
+    };
+    let plan = harbor.prepare(&slow.id, Some(other)).await.plan_id.unwrap();
+    let second = harbor.app.start_run(WINDOW, &plan).await.unwrap();
+    harbor.until_ready(&second.id).await;
+    harbor.stop(&first.id).await;
+    harbor.stop(&second.id).await;
+
+    let run = harbor.run(&test.id).await;
+    let end = harbor.until_ended(&run.id).await.run.unwrap().end.unwrap();
+    assert_eq!(end.outcome, Outcome::Succeeded);
+    let tree = &harbor.app.worktrees(&harbor.project.id).await.unwrap()[0];
+    let changes = harbor.app.local_changes(&harbor.project.id, &tree.id);
+    assert_eq!(changes.await.unwrap().summary.files, 0, "构建结果不算改动");
 }
 
 #[tokio::test]
