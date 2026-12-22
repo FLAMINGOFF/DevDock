@@ -3,7 +3,10 @@
 pub mod catalog;
 pub mod ids;
 pub mod location;
+pub mod log;
 pub mod marker;
 pub mod material;
 pub mod oid;
+pub mod run;
 pub mod scan;
+pub mod task;

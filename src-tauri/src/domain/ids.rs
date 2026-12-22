@@ -45,4 +45,8 @@ id! {
     WorktreeId,
     MaterialId,
     BookmarkId,
+    TaskId,
+    RunId,
+    /// 一次性的启动凭据，只存在于内存。
+    PlanId,
 }

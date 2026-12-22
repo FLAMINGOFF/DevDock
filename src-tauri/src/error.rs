@@ -2,13 +2,13 @@
 
 use std::collections::BTreeMap;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use ts_rs::TS;
 
 pub type AppResult<T> = Result<T, AppError>;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, TS)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
 pub enum ErrorCode {
     /// 操作系统拒绝访问。
@@ -47,6 +47,20 @@ pub enum ErrorCode {
     EditorNotSet,
     /// 系统无法监听该目录，只能手动刷新。
     WatchFailed,
+    /// 任务要用的程序还没有生成，或这台电脑上没有确认过它的位置。
+    ProgramMissing,
+    /// 程序存在，但系统没有把它启动起来。
+    LaunchFailed,
+    /// 端口已被占用。
+    PortBusy,
+    /// 预览之后内容有变化，或预览已经过期，需要重新核对。
+    PlanChanged,
+    /// 任务还在运行，先停止才能继续。
+    RunActive,
+    /// 运行已经结束，或不是由当前这次 DevDock 启动的。
+    RunFinished,
+    /// 服务没有被要求停止，却自己退出了。
+    ServiceExited,
     StoreFailed,
     Internal,
 }
