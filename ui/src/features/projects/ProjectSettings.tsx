@@ -14,8 +14,9 @@ export function ProjectSettings(props: { project: ProjectCard; onClose: () => vo
   const { api } = useSpace()
   const { go } = useNavigation()
   const { say } = useNotice()
-  const [name, setName] = useState(project.name)
-  const [pinned, setPinned] = useState(project.pinned)
+  const [opened] = useState(project)
+  const [name, setName] = useState(opened.name)
+  const [pinned, setPinned] = useState(opened.pinned)
   const access = useGitAccess(project.id)
   const edit = useMutation({
     mutationFn: (edit: ProjectEdit) => api.editProject(project.id, edit),
@@ -31,6 +32,11 @@ export function ProjectSettings(props: { project: ProjectCard; onClose: () => vo
         onClose()
       },
     })
+  // 只保存在这里改过的。没有动过的一项，可能是上一次保存完成之前的旧内容。
+  const changed: ProjectEdit = {
+    ...(name !== opened.name && { name }),
+    ...(pinned !== opened.pinned && { pinned }),
+  }
   const failure = edit.error ?? access.error
   return (
     <Dialog
@@ -38,7 +44,7 @@ export function ProjectSettings(props: { project: ProjectCard; onClose: () => vo
       action="保存"
       busy={edit.isPending}
       disabled={name.trim() === ''}
-      onConfirm={() => submit({ name, pinned })}
+      onConfirm={() => submit(changed)}
       onClose={onClose}
     >
       <label className="field">

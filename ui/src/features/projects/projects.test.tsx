@@ -415,6 +415,28 @@ test('移除工作区或项目的途中去了别处，就留在那里', async ()
   undisturbed()
 })
 
+test('项目设置只保存改过的，刚才还没保存完的不会被盖回去', async () => {
+  const desk = new Desk()
+  const saving = Promise.withResolvers<void>()
+  desk.on('edit_project', () => saving.promise)
+  const user = await open(desk, 'Harbor')
+  const settings = await screen.findByRole('button', { name: '项目设置' })
+  await user.click(settings)
+  await user.clear(screen.getByLabelText('显示名'))
+  await user.type(screen.getByLabelText('显示名'), '港口')
+  await user.click(screen.getByRole('button', { name: '保存' }))
+  await user.click(screen.getByRole('button', { name: '取消' }))
+
+  // 新名称还没有保存完，再打开时显示的仍是原来的。
+  await user.click(settings)
+  expect(screen.getByLabelText('显示名')).toHaveValue('Harbor')
+  await user.click(screen.getByLabelText('固定在项目列表最前面'))
+  await user.click(screen.getByRole('button', { name: '保存' }))
+  const edits = desk.got('edit_project').map(({ edit }) => edit)
+  expect(edits).toEqual([{ name: '港口' }, { pinned: true }])
+  await act(async () => saving.resolve())
+})
+
 test('只找到别的项目的工作树时，说明它属于哪个项目并能打开', async () => {
   const asking = card({ id: 'asking', name: '灯塔', path: 'D:\\else\\灯塔', gitAccess: 'ask' })
   const desk = new Desk({ overview: overview({ projects: [card(), asking] }) })
