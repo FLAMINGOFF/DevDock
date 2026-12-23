@@ -101,7 +101,7 @@ cargo run --example scan -- D:\work --allow HarborAPI --allow team/App
 | 核心：单元与集成测试 | `cargo test` | Rust 与系统 Git，在 `src-tauri` 目录执行 |
 | 界面：格式、静态检查与类型 | `npm run check`、`npm run build` | Node.js |
 | 界面：组件测试 | `npm test` | Node.js |
-| 复审报告附带的 29 个用例 | `node tests/review.mjs rust`、`node tests/review.mjs ui` | 与核心测试、组件测试相同 |
+| 两轮复审附带的 37 个用例 | `node tests/review.mjs rust`、`node tests/review.mjs ui` | 与核心测试、组件测试相同 |
 | 桌面版：端到端测试 | `npm run test:desktop` | 见下文 |
 | 安装包：安装、启动、覆盖安装和卸载 | `node tests/desktop/installer.mjs` | Windows，并已构建安装包 |
 
@@ -140,5 +140,5 @@ Windows 需要与 WebView2 同版本的 [msedgedriver](https://developer.microso
 - [产品与技术设计](docs/design.md) 包含使用流程、架构图、Git 查询、运行状态、前后端接口与验收清单。
 - [SQLite 建表草案](docs/schema.sql) 定义 9 张表及跨项目引用、运行记录、书签快照等约束。之后的结构变化写在 [migrations](src-tauri/migrations)，升级前会自动备份。
 - [数据库契约测试](tests/test_schema.py) 使用虚构样本和内存数据库，[升级测试](tests/test_migrations.py) 在升级后的数据上重复同一组契约。
-- [复审报告](docs/reviews/pr-1-3603026/README.md) 列出首个试用版的 22 个问题，[修复记录](docs/reviews/pr-1-3603026/修复记录.md)写明每一项怎样修复、由哪些测试验证。
+- 首个试用版经过两轮复审。[第一轮报告](docs/reviews/pr-1-3603026/README.md)列出 22 个问题，[第二轮报告](docs/reviews/pr-1-233cddc/README.md)列出 7 个。[第一轮](docs/reviews/pr-1-3603026/修复记录.md)和[第二轮](docs/reviews/pr-1-233cddc/修复记录.md)的修复记录写明每一项怎样修复、由哪些测试验证。
 - [开发指南](CLAUDE.md) 列出第一条集成测试、实现顺序和工程边界。
