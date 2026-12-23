@@ -2,6 +2,7 @@
 
 use devdock_core::AppResult;
 use devdock_core::app::{BookmarkDraft, BookmarkView, ResumePlan};
+use devdock_core::domain::fingerprint::Fingerprint;
 use devdock_core::domain::ids::BookmarkId;
 use tauri::State;
 
@@ -9,13 +10,19 @@ use crate::desk::{Desk, Space};
 
 type Shared<'a> = State<'a, Desk>;
 
+/// 更新已有的书签时，`seen` 是界面上显示的那一版的指纹。
 #[tauri::command]
 pub async fn save_bookmark(
     desk: Shared<'_>,
     space: Space,
     draft: BookmarkDraft,
+    seen: Option<Fingerprint>,
 ) -> AppResult<BookmarkView> {
-    desk.app(space).await?.save_bookmark(draft).await
+    let app = desk.app(space).await?;
+    match seen {
+        Some(seen) => app.update_bookmark(draft, seen).await,
+        None => app.save_bookmark(draft).await,
+    }
 }
 
 #[tauri::command]

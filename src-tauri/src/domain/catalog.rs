@@ -316,6 +316,10 @@ impl Catalog {
             .filter(move |item| &item.project_id == id)
     }
 
+    pub fn bookmark(&self, id: &BookmarkId) -> Option<&Bookmark> {
+        self.bookmarks.iter().find(|item| &item.id == id)
+    }
+
     pub fn task(&self, id: &TaskId) -> Option<&Task> {
         self.tasks.iter().find(|task| &task.id == id)
     }

@@ -57,7 +57,11 @@ material: string | null, file: string | null, taskId: TaskId | null,
 /**
  * 任务现在的名称。
  */
-task: string | null, head: Oid | null, note: string, savedMs: number, };
+task: string | null, head: Oid | null, note: string, savedMs: number,
+/**
+ * 这一版内容的指纹，更新时原样传回。
+ */
+seen: Fingerprint, };
 
 /**
  * 保存过、但现在不能使用的模板，例如来自早期的草案。用户保存新的内容之前，原文一直留在数据库里。

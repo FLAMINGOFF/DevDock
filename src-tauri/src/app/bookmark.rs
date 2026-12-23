@@ -11,9 +11,11 @@ use super::updates::Change;
 use super::{App, access::verify_in_roots, project::presence_in};
 use crate::adapters::fs::Presence;
 use crate::adapters::git::CommitInfo;
+use crate::adapters::sqlite::StoreError;
 use crate::domain::catalog::{
     Bookmark, BookmarkedMaterial, BookmarkedTask, Catalog, GitAccess, Project,
 };
+use crate::domain::fingerprint::Fingerprint;
 use crate::domain::ids::{BookmarkId, MaterialId, ProjectId, TaskId, WorktreeId};
 use crate::domain::marker::Marker;
 use crate::domain::material::LinkState;
@@ -117,6 +119,25 @@ pub struct TaskCheck {
 
 impl App {
     pub async fn save_bookmark(&self, draft: BookmarkDraft) -> AppResult<BookmarkView> {
+        self.write_bookmark(draft, None).await
+    }
+
+    /// 更新界面上显示的那一版书签。它在那之后变过时拒绝，用户先看到现在的内容再决定。
+    pub async fn update_bookmark(
+        &self,
+        draft: BookmarkDraft,
+        seen: Fingerprint,
+    ) -> AppResult<BookmarkView> {
+        self.write_bookmark(draft, Some(seen)).await
+    }
+
+    /// 更新会整条换掉原来的书签。和原来相同的部分现在读不到时，沿用它记下的内容，不因此丢掉，
+    /// 也不因此拒绝。
+    async fn write_bookmark(
+        &self,
+        draft: BookmarkDraft,
+        seen: Option<Fingerprint>,
+    ) -> AppResult<BookmarkView> {
         let catalog = self.store.catalog().await?;
         let project = catalog
             .project(&draft.project_id)
@@ -125,76 +146,60 @@ impl App {
         if note.chars().count() > MAX_NOTE {
             return Err(AppError::invalid(format!("备注最多 {MAX_NOTE} 个字。")));
         }
-        if let Some(id) = &draft.id {
-            self.store.bookmark(id).await?;
+        let before = match &draft.id {
+            None => None,
+            Some(id) => {
+                let known = catalog.bookmark(id);
+                let own = known.filter(|item| item.project_id == project.id);
+                Some(own.ok_or_else(|| AppError::not_found("书签"))?)
+            }
+        };
+        if let (Some(before), Some(seen)) = (before, &seen)
+            && Fingerprint::of(before) != *seen
+        {
+            return Err(StoreError::Stale.into());
         }
         let (key, display_path) = catalog
             .directory(&project.id, draft.worktree_id.as_ref())
             .ok_or_else(|| AppError::not_found("工作树"))?;
         verify_in_roots(&catalog.roots, key).await?;
-        let material = match &draft.material_id {
-            None => None,
-            Some(id) => {
-                let link = catalog
-                    .links_of(&project.id)
-                    .find(|link| &link.material_id == id)
-                    .ok_or_else(|| AppError::not_found("资料"))?;
-                let dir = verify_in_roots(&catalog.roots, &link.key).await?;
-                if let Some(file) = &draft.file {
-                    file_in(dir, file).await?;
-                }
-                Some(BookmarkedMaterial {
-                    id: id.clone(),
-                    display_path: link.display_path.clone(),
-                    oid: link.oid.clone(),
-                    relpath: draft.file.clone(),
-                })
-            }
-        };
-        let task = match &draft.task_id {
-            None => None,
-            Some(id) => {
-                let task = catalog
-                    .task(id)
-                    .filter(|task| task.project_id == project.id)
-                    .ok_or_else(|| AppError::not_found("任务"))?;
-                if !same_directory(
-                    &catalog,
-                    &project.id,
-                    [&task.worktree_id, &draft.worktree_id],
-                ) {
-                    return Err(AppError::invalid("任务绑定的目录和要保存的目录不同。"));
-                }
-                Some(BookmarkedTask {
-                    id: id.clone(),
-                    revision: task.revision,
-                })
-            }
-        };
+        // 版本和任务都属于工作目录，换了目录就不能沿用。
+        let stayed = before.filter(|item| {
+            let worktrees = [&item.worktree_id, &draft.worktree_id];
+            same_directory(&catalog, &project.id, worktrees)
+        });
+        let head = self.current_head(project, draft.worktree_id.as_ref());
         let item = Bookmark {
-            id: draft.id.unwrap_or_else(BookmarkId::new),
+            head: match head.await {
+                Some(head) => head,
+                None => stayed.and_then(|item| item.head.clone()),
+            },
+            material: material_to_save(&catalog, &draft, before).await?,
+            task: task_to_save(&catalog, &draft, stayed)?,
             project_id: project.id.clone(),
-            head: self.current_head(project, draft.worktree_id.as_ref()).await,
-            worktree_id: draft.worktree_id,
             cwd_display_path: display_path.to_owned(),
-            material,
-            task,
             note: note.to_owned(),
             saved_ms: self.clock.now_ms(),
+            id: draft.id.unwrap_or_else(BookmarkId::new),
+            worktree_id: draft.worktree_id,
         };
         let view = bookmark_view(&catalog, &item);
-        self.store.save_bookmark(item).await?;
+        self.store.save_bookmark(item, before.cloned()).await?;
         self.updates.publish(Change::Catalog);
         Ok(view)
     }
 
-    /// 读不到仓库时不记录版本，也不拿缓存冒充。
-    async fn current_head(&self, project: &Project, worktree: Option<&WorktreeId>) -> Option<Oid> {
+    /// 读不到仓库时为空，不拿缓存冒充。读到了但还没有提交时，里面的值为空。
+    async fn current_head(
+        &self,
+        project: &Project,
+        worktree: Option<&WorktreeId>,
+    ) -> Option<Option<Oid>> {
         if project.git_access != GitAccess::Allowed || !project.markers.contains(&Marker::Git) {
             return None;
         }
         let scope = self.git_scope(&project.id, worktree).await.ok()?;
-        self.git().head(&scope.dir).await.ok()?
+        self.git().head(&scope.dir).await.ok()
     }
 
     pub async fn delete_bookmark(&self, id: &BookmarkId) -> AppResult<()> {
@@ -302,6 +307,66 @@ impl App {
             file_present,
         }))
     }
+}
+
+/// 要记下的资料。现在打不开时，只有 `before` 本来就记着同一处才保留它原来的内容。
+async fn material_to_save(
+    catalog: &Catalog,
+    draft: &BookmarkDraft,
+    before: Option<&Bookmark>,
+) -> AppResult<Option<BookmarkedMaterial>> {
+    let Some(id) = &draft.material_id else {
+        return Ok(None);
+    };
+    let link = catalog
+        .links_of(&draft.project_id)
+        .find(|link| &link.material_id == id)
+        .ok_or_else(|| AppError::not_found("资料"))?;
+    let opened = async {
+        let dir = verify_in_roots(&catalog.roots, &link.key).await?;
+        match &draft.file {
+            Some(file) => file_in(dir, file).await.map(drop),
+            None => Ok(()),
+        }
+    };
+    let Err(error) = opened.await else {
+        return Ok(Some(BookmarkedMaterial {
+            id: id.clone(),
+            display_path: link.display_path.clone(),
+            oid: link.oid.clone(),
+            relpath: draft.file.clone(),
+        }));
+    };
+    let saved = before.and_then(|item| item.material.clone());
+    let saved = saved.filter(|saved| &saved.id == id && saved.relpath == draft.file);
+    saved.map(Some).ok_or(error)
+}
+
+/// 要记下的任务。它绑定在别处时，只有 `stayed` 本来就记着它才保留，恢复时会说明目录已改。
+fn task_to_save(
+    catalog: &Catalog,
+    draft: &BookmarkDraft,
+    stayed: Option<&Bookmark>,
+) -> AppResult<Option<BookmarkedTask>> {
+    let Some(id) = &draft.task_id else {
+        return Ok(None);
+    };
+    let task = catalog
+        .task(id)
+        .filter(|task| task.project_id == draft.project_id)
+        .ok_or_else(|| AppError::not_found("任务"))?;
+    let worktrees = [&task.worktree_id, &draft.worktree_id];
+    if same_directory(catalog, &draft.project_id, worktrees) {
+        return Ok(Some(BookmarkedTask {
+            id: id.clone(),
+            revision: task.revision,
+        }));
+    }
+    let saved = stayed.and_then(|item| item.task.clone());
+    let saved = saved.filter(|saved| &saved.id == id);
+    saved
+        .map(Some)
+        .ok_or_else(|| AppError::invalid("任务绑定的目录和要保存的目录不同。"))
 }
 
 /// 主工作树和项目根是同一个目录，只是登记的方式不同：许可 Git 查询之前绑定的记录没有工作树编号。

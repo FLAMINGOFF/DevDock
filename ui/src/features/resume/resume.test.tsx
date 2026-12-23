@@ -238,6 +238,186 @@ test('重新打开之后从书签恢复，直接再保存不会丢掉资料、�
   })
 })
 
+/** 一个带着资料、文件和任务的书签，和不同于它的页面默认项。 */
+function located() {
+  const mark = bookmark({
+    id: 'mark',
+    materialId: 'notes',
+    material: 'Harbor-notes',
+    file: '报告.md',
+    taskId: 'demo',
+    task: '启动演示',
+    note: '核对结论',
+    seen: 'first',
+  })
+  const desk = new Desk({
+    view: project({ materials: [report, notes] }),
+    overview: overview({ projects: [card()], bookmarks: [mark] }),
+  })
+  desk.board.tasks = [task({ id: 'other', name: '别的任务' }), task()]
+  return { desk, mark }
+}
+
+const kept = { id: 'mark', materialId: 'notes', file: '报告.md', taskId: 'demo' }
+
+/** 在打开的窗口里选择更新已有的书签。 */
+async function update(user: UserEvent, title: string) {
+  const dialog = await start(user)
+  await user.selectOptions(dialog.getByLabelText('保存为'), `更新「${title}」`)
+  return dialog
+}
+
+test.each(['关联资料', '版本对比', '本地改动', '任务与服务'])(
+  '重新启动之后在「%s」里更新书签，只改备注，原有的资料、文件和任务都还在',
+  async tab => {
+    const { desk } = located()
+    desk.on('compare_revisions', () => new Promise(() => {}))
+    const user = await open(desk)
+    await user.click(screen.getByRole('button', { name: new RegExp(`^${tab}`) }))
+    const dialog = await update(user, '核对结论')
+    const note = dialog.getByLabelText('下一步')
+    expect(note).toHaveValue('核对结论')
+    expect(dialog.getByLabelText(/^同时记住资料「会议记录」中的 报告.md/)).toBeChecked()
+    expect(await dialog.findByLabelText(/^同时记住任务「启动演示」/)).toBeChecked()
+    await user.type(note, '，再问一次')
+    expect(await save(desk, user)).toMatchObject({ ...kept, note: '核对结论，再问一次' })
+    expect(desk.got('save_bookmark')[0].seen).toBe('first')
+  },
+)
+
+test('用户自己取消勾选，才会从书签里去掉', async () => {
+  const { desk } = located()
+  const user = await open(desk)
+  await user.click(screen.getByRole('button', { name: /^本地改动/ }))
+  const dialog = await update(user, '核对结论')
+  await user.click(dialog.getByLabelText('同时记住资料「会议记录」中的 报告.md'))
+  expect(await save(desk, user)).toMatchObject({ ...kept, materialId: null, file: null })
+
+  await user.click((await update(user, '核对结论')).getByLabelText('同时记住任务「启动演示」'))
+  expect(await save(desk, user)).toMatchObject({ ...kept, taskId: null })
+})
+
+test('页面上的和书签原有的不同时，点选过的优先，也可以改回原来的或都不带', async () => {
+  const { desk } = located()
+  const user = await open(desk)
+  await user.click(await screen.findByRole('button', { name: /^审查报告/ }))
+  let dialog = await update(user, '核对结论')
+  expect(dialog.getByLabelText('同时记住资料「审查报告」')).toBeChecked()
+  expect(await save(desk, user)).toMatchObject({ ...kept, materialId: 'report', file: null })
+
+  dialog = await update(user, '核对结论')
+  await user.click(dialog.getByLabelText('同时记住资料「会议记录」中的 报告.md（书签里原来的）'))
+  expect(await save(desk, user)).toMatchObject(kept)
+  dialog = await update(user, '核对结论')
+  await user.click(dialog.getByLabelText('不带资料'))
+  expect(await save(desk, user)).toMatchObject({ ...kept, materialId: null, file: null })
+
+  await user.click(screen.getByRole('button', { name: '任务与服务' }))
+  await user.click(await screen.findByRole('button', { name: /^别的任务/ }))
+  dialog = await update(user, '核对结论')
+  expect(dialog.getByLabelText('同时记住任务「别的任务」')).toBeChecked()
+  // 不在资料页时，之前点选过的资料只供选择。
+  expect(dialog.getByLabelText('同时记住资料「审查报告」')).not.toBeChecked()
+  expect(await save(desk, user)).toMatchObject({ ...kept, taskId: 'other' })
+})
+
+test('换一个要更新的书签，内容跟着换，已经写下的备注不动', async () => {
+  const { desk, mark } = located()
+  const plain = bookmark({ id: 'plain', note: '另一件事' })
+  desk.overview = overview({ projects: [card()], bookmarks: [mark, plain] })
+  const user = await open(desk)
+  await user.click(screen.getByRole('button', { name: /^本地改动/ }))
+  const dialog = await update(user, '核对结论')
+  await user.click(dialog.getByLabelText('同时记住任务「启动演示」'))
+  await user.selectOptions(dialog.getByLabelText('保存为'), '更新「另一件事」')
+  const note = dialog.getByLabelText('下一步')
+  expect(note).toHaveValue('另一件事')
+  expect(dialog.queryByLabelText(/^同时记住/)).toBeNull()
+  await user.selectOptions(dialog.getByLabelText('保存为'), '新的书签')
+  expect(note).toHaveValue('')
+  await user.type(note, '改过的')
+  await user.selectOptions(dialog.getByLabelText('保存为'), '更新「核对结论」')
+  expect(note).toHaveValue('改过的')
+  // 之前是在另一次选择里取消的，不算数。
+  expect(dialog.getByLabelText('同时记住任务「启动演示」')).toBeChecked()
+  expect(await save(desk, user)).toMatchObject({ ...kept, note: '改过的' })
+})
+
+test('书签改到另一个目录时写明，绑定在原来目录的任务不能再带着', async () => {
+  const { desk, mark } = located()
+  const hotfix = tree({ id: 'hotfix', path: 'D:\\work\\Harbor-hotfix', main: false, branch: 'fix' })
+  desk.view = project({ materials: [report, notes], worktrees: [tree(), hotfix] })
+  const user = await open(desk)
+  await user.click(screen.getByRole('button', { name: /^fix/ }))
+  await user.click(screen.getByRole('button', { name: /^本地改动/ }))
+  let dialog = await update(user, '核对结论')
+  expect(dialog.getByText(/^这个书签原来在/)).toHaveTextContent(mark.directory)
+  expect(await dialog.findByText(/「启动演示」在另一个目录/)).toHaveTextContent(
+    '更新之后，书签不再带着它。',
+  )
+  expect(await save(desk, user)).toMatchObject({ ...kept, worktreeId: 'hotfix', taskId: null })
+
+  // 目录没有换，只是任务后来改绑到了别处，书签仍然记着它。
+  desk.board.tasks = [task({ worktreeId: 'hotfix', directory: hotfix.path })]
+  await user.click(screen.getByRole('button', { name: /^main/ }))
+  await desk.tell({ kind: 'tasks', projectId: 'harbor' })
+  dialog = await update(user, '核对结论')
+  expect(dialog.queryByText(/在另一个目录/)).toBeNull()
+  expect(await save(desk, user)).toMatchObject({ ...kept, worktreeId: 'main-tree' })
+})
+
+test('任务读不出来时，更新书签仍然保留它原来的任务', async () => {
+  const { desk } = located()
+  desk.on('task_board', () => {
+    throw failure('STORE_FAILED', '数据库正忙。')
+  })
+  const user = await open(desk)
+  await user.click(screen.getByRole('button', { name: '任务与服务' }))
+  const dialog = await update(user, '核对结论')
+  expect(
+    await dialog.findByText(/现在保存只会保留书签里原来的「启动演示」。数据库正忙。/),
+  ).toBeVisible()
+  expect(await save(desk, user)).toMatchObject(kept)
+})
+
+test('书签刚刚变过时不覆盖，换上现在的内容再保存', async () => {
+  const { desk, mark } = located()
+  const user = await open(desk)
+  await user.click(screen.getByRole('button', { name: /^本地改动/ }))
+  // 界面还没有得知另一次保存，它把资料换成了审查报告。
+  desk.on('save_bookmark', ({ draft, seen }) => {
+    if (seen !== 'second') throw failure('STALE', '内容已经变化，请刷新后重试。')
+    return bookmark(draft)
+  })
+  const dialog = await update(user, '核对结论')
+  await user.type(dialog.getByLabelText('下一步'), '！')
+  const latest = { ...mark, materialId: 'report', material: 'x', file: null, seen: 'second' }
+  desk.overview = overview({ projects: [card()], bookmarks: [latest] })
+  await user.click(dialog.getByRole('button', { name: '保存' }))
+  expect(await dialog.findByRole('alert')).toHaveTextContent('刚刚有变化')
+  expect(await dialog.findByLabelText('同时记住资料「审查报告」')).toBeChecked()
+  expect(dialog.getByLabelText('下一步')).toHaveValue('核对结论！')
+  expect(await save(desk, user)).toMatchObject({ id: 'mark', materialId: 'report', file: null })
+})
+
+test('正在重新读取书签时先不能更新', async () => {
+  const { desk, mark } = located()
+  const user = await open(desk)
+  await user.click(screen.getByRole('button', { name: /^本地改动/ }))
+  const dialog = await update(user, '核对结论')
+  const button = dialog.getByRole('button', { name: '保存' })
+  await waitFor(() => expect(button).toBeEnabled())
+  const reading = Promise.withResolvers<unknown>()
+  desk.on('overview', () => reading.promise)
+  await desk.tell({ kind: 'catalog' })
+  await waitFor(() => expect(button).toBeDisabled())
+  const latest = { ...mark, note: '换过的', seen: 'second' }
+  await act(async () => reading.resolve(overview({ projects: [card()], bookmarks: [latest] })))
+  await waitFor(() => expect(dialog.getByLabelText('下一步')).toHaveValue('换过的'))
+  await save(desk, user)
+  expect(desk.got('save_bookmark')[0].seen).toBe('second')
+})
+
 test('保存途中去了别的项目，迟到的结果不影响那里', async () => {
   const other = card({ id: 'other', name: '别处' })
   const desk = new Desk({ overview: overview({ projects: [card(), other] }) })

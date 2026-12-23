@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use async_trait::async_trait;
 use devdock_core::adapters::clock::Clock;
@@ -62,7 +63,7 @@ impl Bench {
     }
 
     /// 让时间前进。
-    pub fn advance(&self, time: std::time::Duration) {
+    pub fn advance(&self, time: Duration) {
         self.clock
             .0
             .fetch_add(time.as_millis() as i64, Ordering::SeqCst);
@@ -238,12 +239,13 @@ pub async fn compare(
 
 /// 记录每次查询的目录，用来证明未许可的项目没有运行过 Git。
 ///
-/// 还可以让一次仓库身份、工作树列表或短号查询在读完之后停住，模拟迟到的结果。
+/// 还可以让下一次仓库身份、工作树列表、HEAD 或短号查询在读完之后停住，模拟迟到的结果。
 pub struct RecordingGit {
     inner: GitCli,
     calls: Mutex<Vec<PathBuf>>,
     pub hold_next_identity: AtomicBool,
     pub hold_next_listing: AtomicBool,
+    pub hold_next_head: AtomicBool,
     pub hold_next_lookup: AtomicBool,
     pub held: Notify,
     pub release: Notify,
@@ -256,6 +258,7 @@ impl RecordingGit {
             calls: Mutex::default(),
             hold_next_identity: AtomicBool::new(false),
             hold_next_listing: AtomicBool::new(false),
+            hold_next_head: AtomicBool::new(false),
             hold_next_lookup: AtomicBool::new(false),
             held: Notify::new(),
             release: Notify::new(),
@@ -268,6 +271,12 @@ impl RecordingGit {
 
     fn note(&self, dir: &Path) {
         self.calls.lock().unwrap().push(dir.to_path_buf());
+    }
+
+    /// 等到有一次查询停住。
+    pub async fn until_held(&self) {
+        let held = tokio::time::timeout(Duration::from_secs(20), self.held.notified());
+        held.await.expect("应当停在读取之后");
     }
 
     async fn pause(&self, wanted: &AtomicBool) {
@@ -304,7 +313,9 @@ impl GitReader for RecordingGit {
     }
     async fn head(&self, dir: &Path) -> GitResult<Option<Oid>> {
         self.note(dir);
-        self.inner.head(dir).await
+        let head = self.inner.head(dir).await;
+        self.pause(&self.hold_next_head).await;
+        head
     }
     async fn objects_with_prefix(
         &self,

@@ -136,7 +136,9 @@ export function commandsFor(space: Space) {
     compareRevisions: (projectId: ProjectId, from: Revision, to: Revision, offset: number) =>
       on<Comparison>('compare_revisions', { projectId, from, to, offset }),
 
-    saveBookmark: (draft: BookmarkDraft) => on<BookmarkView>('save_bookmark', { draft }),
+    /** 更新已有的书签时，`seen` 是眼前这一版的指纹。它在那之后变过时拒绝。 */
+    saveBookmark: (draft: BookmarkDraft, seen?: Fingerprint) =>
+      on<BookmarkView>('save_bookmark', { draft, seen }),
     deleteBookmark: (bookmarkId: BookmarkId) => on<void>('delete_bookmark', { bookmarkId }),
     previewResume: (bookmarkId: BookmarkId) => on<ResumePlan>('preview_resume', { bookmarkId }),
 

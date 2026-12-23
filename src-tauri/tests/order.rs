@@ -5,7 +5,6 @@ mod support;
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
 
 use devdock_core::app::{Completeness, ScanEvent};
 use devdock_core::domain::catalog::GitAccess;
@@ -25,13 +24,8 @@ async fn held_refresh(
     at.store(true, Ordering::SeqCst);
     let (app, project) = (Arc::clone(app), project.clone());
     let slow = tokio::spawn(async move { app.refresh_project(&project).await });
-    until_held(git).await;
+    git.until_held().await;
     slow
-}
-
-async fn until_held(git: &RecordingGit) {
-    let held = tokio::time::timeout(Duration::from_secs(20), git.held.notified());
-    held.await.expect("应当停在读取之后");
 }
 
 /// 登记的工作树目录和各自的提交。
@@ -80,7 +74,7 @@ async fn a_slow_scan_gives_way_to_a_newer_refresh() {
         let (app, root) = (Arc::clone(&app), root.clone());
         async move { app.scan_root(&root, Arc::new(|_| {})).await }
     });
-    until_held(&git).await;
+    git.until_held().await;
     let head = repo.commit("二", &[("a.txt", "2\n")]);
     repo.detached_worktree(&bench.work().join("App-hotfix"));
     app.refresh_project(&project).await.unwrap();
@@ -230,7 +224,7 @@ async fn nothing_is_written_after_the_permission_is_withdrawn() {
             let (app, project) = (Arc::clone(&app), project.clone());
             async move { app.set_git_access(&project, true).await }
         });
-        until_held(&git).await;
+        git.until_held().await;
         let before = trees(&app, &project).await;
         app.set_git_access(&project, false).await.unwrap();
         git.release.notify_one();

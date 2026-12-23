@@ -139,6 +139,7 @@ export function bookmark(change: Partial<BookmarkView> = {}): BookmarkView {
     head: oid('b'),
     note: '核对重启',
     savedMs: NOW,
+    seen: 'seen',
     ...change,
   }
 }

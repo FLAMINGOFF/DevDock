@@ -313,8 +313,7 @@ async fn a_move_confirmed_from_an_outdated_check_changes_nothing() {
         let (app, id, root, seen) = (app.clone(), project.id.clone(), root.clone(), now.seen);
         async move { app.confirm_relocation(&id, &root, "归档/App", seen).await }
     });
-    let held = tokio::time::timeout(Duration::from_secs(20), git.held.notified());
-    held.await.expect("应当停在读取之后");
+    git.until_held().await;
     app.relocate_project(&project.id, &root, "归档/App")
         .await
         .unwrap();

@@ -1,5 +1,5 @@
 import { useMutation } from '@tanstack/react-query'
-import { useState } from 'react'
+import { useId, useState } from 'react'
 import { type ProjectPlace, useNavigation } from '../../app/navigation'
 import { useNotice } from '../../app/notice'
 import { useOverview, useSpace, useTasks } from '../../bridge/space'
@@ -8,16 +8,16 @@ import { Loading } from '../../components/bits'
 import { Dialog } from '../../components/Dialog'
 import { shortOid } from '../../components/format'
 import { Problem } from '../../components/Problem'
-import {
-  currentFile,
-  currentMaterial,
-  currentTab,
-  currentTask,
-  isHere,
-} from '../projects/selection'
+import { currentMaterial, currentTab } from '../projects/selection'
+import { materialChoices, stays, taskChoices } from './keep'
 import { titleOf } from './title'
 
 const LONGEST_NOTE = 500
+
+const CHANGED = {
+  code: 'STALE',
+  message: '这个书签或它用到的内容刚刚有变化。上面已经是现在的内容，请核对后再保存。',
+} as const
 
 interface Props {
   view: ProjectView
@@ -29,57 +29,65 @@ interface Props {
 /**
  * 保存正在查看的位置。只记录位置、版本和备注，不改动任何文件。
  *
- * 正在看的标签页里选中的资料或任务默认一起保存，包括页面自己选中的第一项。其他标签页里只算用户点选过
- * 的，除非要更新的书签本来就带着它。
+ * 正在看的标签页里选中的资料或任务默认一起保存，包括页面自己选中的第一项。更新书签时先带上它原有的内容，
+ * 规则见 keep.ts。
  */
 export function BookmarkDialog({ view, tree, place, onClose }: Props) {
   const { api } = useSpace()
   const { choose } = useNavigation()
   const { say } = useNotice()
-  const existing = (useOverview().data?.bookmarks ?? []).filter(
+  const overview = useOverview()
+  const existing = (overview.data?.bookmarks ?? []).filter(
     bookmark => bookmark.projectId === view.project.id,
   )
-  const resumed = existing.find(bookmark => bookmark.id === place.bookmarkId)
-  const [id, setId] = useState(resumed?.id ?? '')
-  const [note, setNote] = useState(resumed?.note ?? '')
-  const tab = currentTab(view, place)
+  const [id, setId] = useState(
+    () => existing.find(bookmark => bookmark.id === place.bookmarkId)?.id ?? '',
+  )
+  const target = existing.find(bookmark => bookmark.id === id)
+  /** 以下三项在用户动过之前都没有值，跟随要更新的书签。选择为空表示明确不要。 */
+  const [written, write] = useState<string>()
+  const [materialKey, chooseMaterial] = useState<string | null>()
+  const [taskKey, chooseTask] = useState<string | null>()
+  const note = written ?? target?.note ?? ''
+  const retarget = (next: string) => {
+    setId(next)
+    chooseMaterial(undefined)
+    chooseTask(undefined)
+  }
 
+  const tab = currentTab(view, place)
   // 打开时就定下来。资料列表随后重新排序，也不会换成另一份。
-  const [materialId] = useState(
+  const [openedId] = useState(
     tab === 'materials' ? currentMaterial(view, tree, place)?.id : place.materialId,
   )
-  const viewing = view.materials.find(material => material.id === materialId)
-  const file = viewing ? currentFile(viewing, place) : null
-  const [withMaterial, setWithMaterial] = useState(
-    tab === 'materials' || resumed?.materialId === materialId,
-  )
-  const material = withMaterial ? viewing : undefined
+  const materials = materialChoices(view, place, target, openedId)
+  const material = chosenFrom(materials.options, materials.usual, materialKey)
 
   const board = useTasks(view.project.id)
-  const tasks = board.data?.tasks ?? []
-  const picked =
-    tab === 'tasks'
-      ? currentTask(tasks, view, tree, place)
-      : tasks.find(task => task.id === place.taskId)
-  // 书签只记一个目录，绑定在别处的任务不能一起保存。
-  const running = picked && isHere(view, tree, picked) ? picked : undefined
-  const [withTask, setWithTask] = useState(tab === 'tasks' || resumed?.taskId === place.taskId)
-  const task = withTask ? running : undefined
-  /** 读到任务之前，还说不清会保存什么。 */
-  const unread = withTask && (tab === 'tasks' || place.taskId !== null) && !board.data
+  const tasks = taskChoices(view, tree, place, target, board.data?.tasks)
+  const task = chosenFrom(tasks.options, tasks.usual, taskKey)
+  const moved = target !== undefined && !stays(view, tree, target)
+  // 读到任务之前，还说不清页面上显示的是哪一个，也说不清书签原有的那个是不是绑定在新的目录。
+  const unread = !board.data && (tab === 'tasks' || (moved && target.taskId !== null))
 
   const save = useMutation({
     mutationFn: () =>
-      api.saveBookmark({
-        id: id || null,
-        projectId: view.project.id,
-        worktreeId: tree?.id ?? null,
-        materialId: material?.id ?? null,
-        file: material ? file : null,
-        taskId: task?.id ?? null,
-        note,
-      }),
+      api.saveBookmark(
+        {
+          id: target?.id ?? null,
+          projectId: view.project.id,
+          worktreeId: tree?.id ?? null,
+          materialId: material?.materialId ?? null,
+          file: material?.file ?? null,
+          taskId: task?.taskId ?? null,
+          note,
+        },
+        target?.seen,
+      ),
     onSuccess: saved => say(`已保存 · ${titleOf(saved)}`),
+    onError: failure => {
+      if (failure.code === 'STALE') void overview.refetch()
+    },
   })
   const submit = () =>
     save.mutate(undefined, {
@@ -95,7 +103,8 @@ export function BookmarkDialog({ view, tree, place, onClose }: Props) {
       title="保存位置"
       action="保存"
       busy={save.isPending}
-      disabled={unread && !board.error}
+      // 更新要以现在的书签为准，正在重新读取时先等一下。
+      disabled={(target && overview.isFetching) || (unread && !board.error)}
       onConfirm={submit}
       onClose={onClose}
     >
@@ -107,7 +116,7 @@ export function BookmarkDialog({ view, tree, place, onClose }: Props) {
           maxLength={LONGEST_NOTE}
           placeholder="例如：核对重启后的健康检查结果"
           value={note}
-          onChange={event => setNote(event.target.value)}
+          onChange={event => write(event.target.value)}
         />
       </label>
       <dl className="pairs">
@@ -125,38 +134,27 @@ export function BookmarkDialog({ view, tree, place, onClose }: Props) {
           </>
         )}
       </dl>
-      {viewing && (
-        <label className="check">
-          <input
-            type="checkbox"
-            checked={withMaterial}
-            onChange={event => setWithMaterial(event.target.checked)}
-          />
-          同时记住资料「{viewing.title ?? viewing.folder}」{file && `中的 ${file}`}
-        </label>
-      )}
-      {running && (
-        <label className="check">
-          <input
-            type="checkbox"
-            checked={withTask}
-            onChange={event => setWithTask(event.target.checked)}
-          />
-          同时记住任务「{running.name}」
-        </label>
-      )}
-      {withTask && picked && !running && (
+      {moved && (
         <p className="cap">
-          任务「{picked.name}」在另一个目录 <code>{picked.directory}</code>{' '}
-          运行，不能和这个位置一起保存。
+          这个书签原来在 <code>{target.directory}</code>，更新之后改为上面的目录。
         </p>
       )}
+      <Keep what="资料" options={materials.options} chosen={material} onChoose={chooseMaterial} />
+      <Keep what="任务" options={tasks.options} chosen={task} onChoose={chooseTask} />
+      {tasks.elsewhere.map(({ id, name, directory }) => (
+        <p key={id} className="cap">
+          任务「{name}」在另一个目录 <code>{directory}</code> 运行，不能和这个位置一起保存。
+          {id === target?.taskId && '更新之后，书签不再带着它。'}
+        </p>
+      ))}
       {unread &&
         (board.error ? (
           <Problem
             failure={{
               code: board.error.code,
-              message: `任务暂时读不出来，现在保存就不会带上任务。${board.error.message}`,
+              message: `任务暂时读不出来，现在保存${
+                target?.taskId ? `只会保留书签里原来的「${target.task}」` : '就不会带上任务'
+              }。${board.error.message}`,
             }}
             retry={() => void board.refetch()}
           />
@@ -166,7 +164,7 @@ export function BookmarkDialog({ view, tree, place, onClose }: Props) {
       {existing.length > 0 && (
         <label className="field">
           保存为
-          <select value={id} onChange={event => setId(event.target.value)}>
+          <select value={target?.id ?? ''} onChange={event => retarget(event.target.value)}>
             <option value="">新的书签</option>
             {existing.map(bookmark => (
               <option key={bookmark.id} value={bookmark.id}>
@@ -176,7 +174,72 @@ export function BookmarkDialog({ view, tree, place, onClose }: Props) {
           </select>
         </label>
       )}
-      {save.error && <Problem failure={save.error} />}
+      {save.error && <Problem failure={save.error.code === 'STALE' ? CHANGED : save.error} />}
     </Dialog>
+  )
+}
+
+interface Option {
+  key: string
+  name: string
+}
+
+/** 没有动过，或者选过的那一个已经不在候选里，就用默认的。 */
+function chosenFrom<T extends Option>(
+  options: T[],
+  usual: T | undefined,
+  key: string | null | undefined,
+): T | undefined {
+  return key === null ? undefined : (options.find(option => option.key === key) ?? usual)
+}
+
+/** 要不要一起记住。只有一个时勾选，页面上的和书签原有的不同时选其中一个，也可以都不带。 */
+function Keep(props: {
+  what: string
+  options: Option[]
+  chosen: Option | undefined
+  onChoose: (key: string | null) => void
+}) {
+  const { what, options, chosen, onChoose } = props
+  const group = useId()
+  const [only, original] = options
+  if (!only) return null
+  if (!original) {
+    return (
+      <label className="check">
+        <input
+          type="checkbox"
+          checked={chosen !== undefined}
+          onChange={event => onChoose(event.target.checked ? only.key : null)}
+        />
+        同时记住{only.name}
+      </label>
+    )
+  }
+  return (
+    <fieldset className="stack-tight">
+      <legend className="hidden">同时记住哪一个{what}</legend>
+      {options.map(option => (
+        <label key={option.key} className="check">
+          <input
+            type="radio"
+            name={group}
+            checked={option.key === chosen?.key}
+            onChange={() => onChoose(option.key)}
+          />
+          同时记住{option.name}
+          {option === original && '（书签里原来的）'}
+        </label>
+      ))}
+      <label className="check">
+        <input
+          type="radio"
+          name={group}
+          checked={chosen === undefined}
+          onChange={() => onChoose(null)}
+        />
+        不带{what}
+      </label>
+    </fieldset>
   )
 }

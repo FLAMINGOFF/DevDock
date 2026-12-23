@@ -8,6 +8,7 @@ use ts_rs::TS;
 use super::App;
 use super::scan::MissingKind;
 use crate::domain::catalog::{Bookmark, Catalog, GitAccess, Project, Root};
+use crate::domain::fingerprint::Fingerprint;
 use crate::domain::ids::{BookmarkId, MaterialId, ProjectId, RootId, TaskId, WorktreeId};
 use crate::domain::location::PathKey;
 use crate::domain::marker::Marker;
@@ -76,6 +77,8 @@ pub struct BookmarkView {
     pub head: Option<Oid>,
     pub note: String,
     pub saved_ms: i64,
+    /// 这一版内容的指纹，更新时原样传回。
+    pub seen: Fingerprint,
 }
 
 impl App {
@@ -172,5 +175,6 @@ pub(super) fn bookmark_view(catalog: &Catalog, item: &Bookmark) -> BookmarkView 
         head: item.head.clone(),
         note: item.note.clone(),
         saved_ms: item.saved_ms,
+        seen: Fingerprint::of(item),
     }
 }

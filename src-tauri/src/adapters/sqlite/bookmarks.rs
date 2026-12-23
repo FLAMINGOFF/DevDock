@@ -1,5 +1,6 @@
 //! 续做书签。
 
+use rusqlite::ffi::SQLITE_CONSTRAINT_FOREIGNKEY;
 use rusqlite::{OptionalExtension, Row, Transaction, params};
 
 use super::catalog::{collect, oid, require_one};
@@ -9,9 +10,17 @@ use crate::domain::ids::{BookmarkId, MaterialId, ProjectId, TaskId, WorktreeId};
 use crate::domain::oid::Oid;
 
 impl ProjectStore {
-    /// 新建书签，或用同一编号覆盖原有书签。
-    pub async fn save_bookmark(&self, item: Bookmark) -> StoreResult<()> {
+    /// 新建书签，或者换掉 `before` 这一版。
+    ///
+    /// 内容是照着 `before` 准备的。它在那之后改过就拒绝，免得迟到的保存盖掉更新的内容。已经删除的
+    /// 也不会重新出现。
+    pub async fn save_bookmark(&self, item: Bookmark, before: Option<Bookmark>) -> StoreResult<()> {
         self.write(move |tx| {
+            if let Some(before) = &before
+                && bookmark(tx, &before.id)? != *before
+            {
+                return Err(StoreError::Stale);
+            }
             let material = item.material.as_ref();
             tx.execute(
                 "INSERT INTO bookmarks (id, project_id, worktree_id, cwd_display_path,
@@ -43,7 +52,8 @@ impl ProjectStore {
                     item.task.as_ref().map(|task| task.id.as_str()),
                     item.task.as_ref().map(|task| task.revision),
                 ],
-            )?;
+            )
+            .map_err(gone)?;
             Ok(())
         })
         .await
@@ -51,16 +61,7 @@ impl ProjectStore {
 
     pub async fn bookmark(&self, id: &BookmarkId) -> StoreResult<Bookmark> {
         let id = id.clone();
-        self.read(move |tx| {
-            tx.query_row(
-                &format!("{SELECT_BOOKMARK} WHERE id = ?1"),
-                [id.as_str()],
-                bookmark_from_row,
-            )
-            .optional()?
-            .ok_or(StoreError::NotFound("书签"))
-        })
-        .await
+        self.read(move |tx| bookmark(tx, &id)).await
     }
 
     pub async fn delete_bookmark(&self, id: &BookmarkId) -> StoreResult<()> {
@@ -71,6 +72,25 @@ impl ProjectStore {
         })
         .await
     }
+}
+
+/// 准备内容的途中，书签引用的项目、工作树、资料或任务可能已经移除。
+fn gone(error: rusqlite::Error) -> StoreError {
+    let cause = error.sqlite_error().map(|cause| cause.extended_code.get());
+    match cause {
+        Some(SQLITE_CONSTRAINT_FOREIGNKEY) => StoreError::Stale,
+        _ => error.into(),
+    }
+}
+
+fn bookmark(tx: &Transaction<'_>, id: &BookmarkId) -> StoreResult<Bookmark> {
+    tx.query_row(
+        &format!("{SELECT_BOOKMARK} WHERE id = ?1"),
+        [id.as_str()],
+        bookmark_from_row,
+    )
+    .optional()?
+    .ok_or(StoreError::NotFound("书签"))
 }
 
 const SELECT_BOOKMARK: &str = "SELECT id, project_id, worktree_id, cwd_display_path,
