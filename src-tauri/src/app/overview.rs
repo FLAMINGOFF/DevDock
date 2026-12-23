@@ -51,6 +51,7 @@ pub struct ProjectCard {
     pub pinned: bool,
     pub hidden: bool,
     pub last_opened_ms: Option<i64>,
+    /// 在工作区里的工作树有几个。
     pub worktrees: usize,
     /// 上次核对时主工作树的分支与提交。
     pub branch: Option<String>,
@@ -128,7 +129,10 @@ impl App {
 }
 
 pub(super) fn card(catalog: &Catalog, project: &Project, missing: bool) -> ProjectCard {
-    let mut worktrees = catalog.worktrees_of(&project.id).peekable();
+    let worktrees = catalog.worktrees_of(&project.id);
+    let mut worktrees = worktrees
+        .filter(|tree| catalog.covers(&tree.key))
+        .peekable();
     let main = worktrees
         .peek()
         .map(|tree| (tree.branch.clone(), tree.head.clone()));

@@ -46,6 +46,8 @@ export function TaskEditor({ view, draft, broken, onClose }: Props) {
   })
   const service = form.kind === 'service'
   const tool = form.origin === 'tool'
+  // 工作区之外的目录不能新选。任务已经绑定在那里时仍然列出，用户才看得出现在绑定的是哪里。
+  const away = view.retained.find(tree => tree.id === draft.worktreeId)
   return (
     <Dialog
       title={draft.seen ? '编辑任务' : '新建任务'}
@@ -79,7 +81,7 @@ export function TaskEditor({ view, draft, broken, onClose }: Props) {
           ? '一直运行，直到你停止它。自己退出会显示为意外退出。'
           : '运行到结束，按退出码判断成功或失败。'}
       </p>
-      {view.worktrees.length > 1 && (
+      {(view.worktrees.length > 1 || away) && (
         <label className="field">
           在哪个工作树运行
           <select
@@ -87,12 +89,18 @@ export function TaskEditor({ view, draft, broken, onClose }: Props) {
             onChange={event => setForm({ ...form, worktreeId: event.target.value || null })}
           >
             {form.worktreeId === null && <option value="">{view.project.path}</option>}
+            {away && <option value={away.id}>{away.path}（在工作区之外）</option>}
             {view.worktrees.map(tree => (
               <option key={tree.id} value={tree.id}>
                 {tree.path}
               </option>
             ))}
           </select>
+          {away && form.worktreeId === away.id && (
+            <span className="cap">
+              要保存和运行，请先把这个目录添加为工作区，或者改选另一个工作树。
+            </span>
+          )}
         </label>
       )}
       <fieldset className="stack-tight">

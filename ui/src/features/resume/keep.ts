@@ -12,7 +12,14 @@ import type {
   TaskView,
   WorktreeView,
 } from '../../bridge/types'
-import { currentFile, currentTab, currentTask, directoryId, isHere } from '../projects/selection'
+import {
+  currentFile,
+  currentTab,
+  currentTask,
+  directoryId,
+  isHere,
+  type Tree,
+} from '../projects/selection'
 
 interface Choice {
   key: string
@@ -35,8 +42,25 @@ export interface Choices<T> {
   usual: T | undefined
 }
 
-/** 正在查看的目录和书签原来的是不是同一个。 */
-export function stays(view: ProjectView, tree: WorktreeView | null, target: BookmarkView): boolean {
+/**
+ * 保存之后记下的目录，为空表示项目目录。通常就是正在查看的工作树。
+ *
+ * 从书签去往一个现在显示不了的目录时，页面上只能先显示别的：它可能在工作区之外，也可能收回了读取仓库的
+ * 许可。这时更新那个书签，目录保持不变。
+ */
+export function treeToSave(
+  view: ProjectView,
+  tree: WorktreeView | null,
+  place: ProjectPlace,
+  target: BookmarkView | undefined,
+): Tree | null {
+  const known: Tree[] = [...view.worktrees, ...view.retained]
+  const chosen = known.find(tree => tree.id === place.worktreeId)
+  return chosen && chosen.id === target?.worktreeId ? chosen : tree
+}
+
+/** 这个目录和书签原来的是不是同一个。 */
+export function stays(view: ProjectView, tree: Tree | null, target: BookmarkView): boolean {
   return directoryId(view, target.worktreeId) === directoryId(view, tree?.id ?? null)
 }
 
@@ -80,10 +104,11 @@ export function taskChoices(
     ? currentTask(tasks, view, tree, place)
     : tasks.find(task => task.id === place.taskId)
   const original = tasks.find(task => task.id === target?.taskId)
+  const saved = treeToSave(view, tree, place, target)
   // 书签只记一个目录，绑定在别处的任务不能一起保存。书签的目录没有换时，它原有的任务仍然可以留着。
   const fits = (task: TaskView) =>
-    isHere(view, tree, task) ||
-    (task === original && target !== undefined && stays(view, tree, target))
+    isHere(view, saved, task) ||
+    (task === original && target !== undefined && stays(view, saved, target))
   const option = (taskId: TaskId, name: string | null): Runnable => ({
     key: taskId,
     name: `任务「${name}」`,

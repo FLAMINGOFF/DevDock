@@ -310,6 +310,13 @@ impl Catalog {
         }
     }
 
+    /// 这个位置在不在某个工作区里。不在的只能显示出来，不能访问。
+    pub fn covers(&self, key: &PathKey) -> bool {
+        containing(&self.roots, key).is_some()
+    }
+
+    /// 登记过的全部工作树。所在的工作区移除之后，还有任务或书签绑定着的记录会留下来，所以其中可能有
+    /// 不在任何工作区里的。
     pub fn worktrees_of<'a>(&'a self, id: &'a ProjectId) -> impl Iterator<Item = &'a Worktree> {
         self.worktrees
             .iter()

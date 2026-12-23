@@ -9,7 +9,7 @@ import { Dialog } from '../../components/Dialog'
 import { shortOid } from '../../components/format'
 import { Problem } from '../../components/Problem'
 import { currentMaterial, currentTab } from '../projects/selection'
-import { materialChoices, stays, taskChoices } from './keep'
+import { materialChoices, stays, taskChoices, treeToSave } from './keep'
 import { titleOf } from './title'
 
 const LONGEST_NOTE = 500
@@ -66,7 +66,8 @@ export function BookmarkDialog({ view, tree, place, onClose }: Props) {
   const board = useTasks(view.project.id)
   const tasks = taskChoices(view, tree, place, target, board.data?.tasks)
   const task = chosenFrom(tasks.options, tasks.usual, taskKey)
-  const moved = target !== undefined && !stays(view, tree, target)
+  const directory = treeToSave(view, tree, place, target)
+  const moved = target !== undefined && !stays(view, directory, target)
   // 读到任务之前，还说不清页面上显示的是哪一个，也说不清书签原有的那个是不是绑定在新的目录。
   const unread = !board.data && (tab === 'tasks' || (moved && target.taskId !== null))
 
@@ -76,7 +77,7 @@ export function BookmarkDialog({ view, tree, place, onClose }: Props) {
         {
           id: target?.id ?? null,
           projectId: view.project.id,
-          worktreeId: tree?.id ?? null,
+          worktreeId: directory?.id ?? null,
           materialId: material?.materialId ?? null,
           file: material?.file ?? null,
           taskId: task?.taskId ?? null,
@@ -97,7 +98,9 @@ export function BookmarkDialog({ view, tree, place, onClose }: Props) {
         onClose()
       },
     })
-  const commit = view.commits.find(commit => commit.oid === tree?.head)
+  // 显示不了那个目录时，书签仍然记着原来的版本。
+  const head = directory === tree ? tree?.head : target?.head
+  const commit = view.commits.find(commit => commit.oid === head)
   return (
     <Dialog
       title="保存位置"
@@ -122,18 +125,24 @@ export function BookmarkDialog({ view, tree, place, onClose }: Props) {
       <dl className="pairs">
         <dt>工作目录</dt>
         <dd>
-          <code>{tree?.path ?? view.project.path}</code>
+          <code>{directory?.path ?? view.project.path}</code>
         </dd>
-        {tree?.head && (
+        {head && (
           <>
             <dt>版本</dt>
             <dd className="facts">
-              <code>{commit?.short ?? shortOid(tree.head)}</code>
+              <code>{commit?.short ?? shortOid(head)}</code>
               <span>{commit?.subject}</span>
             </dd>
           </>
         )}
       </dl>
+      {target && !moved && !stays(view, tree, target) && (
+        <p className="cap">
+          现在打不开这个目录，更新之后仍然保留书签原来的目录和版本。
+          {tree && '要改成正在显示的工作树，请先在列表里点选它。'}
+        </p>
+      )}
       {moved && (
         <p className="cap">
           这个书签原来在 <code>{target.directory}</code>，更新之后改为上面的目录。

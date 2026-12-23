@@ -42,7 +42,10 @@ export function Worktrees({ view, selected }: Props) {
               </li>
             ))}
           </ul>
-          <p className="cap">把它们所在的目录添加为工作区后，才会读取内容。</p>
+          <p className="cap">
+            把它们所在的目录添加为工作区后，才会读取内容。
+            {view.retained.length > 0 && '绑定在那里的书签和任务都还保留着，添加之后可以接着用。'}
+          </p>
         </details>
       )}
     </section>

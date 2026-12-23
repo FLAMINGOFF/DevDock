@@ -1,6 +1,7 @@
 //! 单个项目的快照：工作树、资料，以及普通目录的文件清单。
 
 use std::collections::{HashMap, HashSet};
+use std::path::Path;
 use std::sync::Arc;
 
 use serde::Serialize;
@@ -27,9 +28,12 @@ pub struct ProjectView {
     pub seq: u64,
     pub project: ProjectCard,
     pub presence: Presence,
+    /// 在工作区里的工作树，可以选中、比较和运行任务。
     pub worktrees: Vec<WorktreeView>,
-    /// Git 登记了、但位于所有工作区之外的工作树。只显示位置。
+    /// 位于所有工作区之外的工作树，每个只列一次，只显示位置。
     pub outside: Vec<String>,
+    /// `outside` 里还留着记录的那些。绑定着它的任务和书签都在，重新添加它所在的目录之后可以接着用。
+    pub retained: Vec<RetainedWorktree>,
     /// 属于这个仓库、但仍登记在其他项目里的工作树。
     pub held: Vec<HeldWorktree>,
     pub materials: Vec<MaterialView>,
@@ -55,6 +59,14 @@ pub struct WorktreeView {
     /// 分支与提交的核对时间。
     pub checked_ms: i64,
     pub presence: Presence,
+}
+
+/// 所在的工作区已经移除，但记录还在的工作树。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct RetainedWorktree {
+    pub id: WorktreeId,
+    pub path: String,
 }
 
 #[derive(Debug, Clone, Serialize, TS)]
@@ -112,12 +124,17 @@ impl App {
             .map(|link| material_view(&catalog, project, link, folders.get(&link.key)))
             .collect();
         sort_materials(&mut materials, &commits);
+        let (outside, retained) = self.beyond_roots(&catalog, id);
+        // 登记着它的那个项目可能已经随工作区移除。
+        let mut held = self.worktrees_held(id);
+        held.retain(|item| catalog.project(&item.project_id).is_some());
 
         Ok(ProjectView {
             seq,
             presence: places.presence[&project.key],
             worktrees: catalog
                 .worktrees_of(id)
+                .filter(|tree| catalog.covers(&tree.key))
                 .map(|tree| WorktreeView {
                     id: tree.id.clone(),
                     name: tree.key.name().to_owned(),
@@ -129,8 +146,9 @@ impl App {
                     presence: places.presence[&tree.key],
                 })
                 .collect(),
-            outside: self.worktrees_outside(id),
-            held: self.worktrees_held(id),
+            outside,
+            retained,
+            held,
             materials,
             commits,
             entries: places.listing.entries,
@@ -142,6 +160,36 @@ impl App {
                 places.presence[&project.key] == Presence::Missing,
             ),
         })
+    }
+
+    /// 不在任何工作区里的工作树：Git 登记过的，以及记录还在的。同一处只列一次。
+    fn beyond_roots(
+        &self,
+        catalog: &Catalog,
+        id: &ProjectId,
+    ) -> (Vec<String>, Vec<RetainedWorktree>) {
+        let known: Vec<_> = catalog
+            .worktrees_of(id)
+            .filter(|tree| !catalog.covers(&tree.key))
+            .collect();
+        let place = |path: &str| PathKey::from_canonical(Path::new(path));
+        // 工作区可能是经由链接选中的，两种写法说的都是同一个目录。
+        let is_known = |key: &PathKey| {
+            known.iter().any(|tree| {
+                let shown = place(&tree.display_path);
+                tree.key.same_place(key) || shown.is_some_and(|shown| shown.same_place(key))
+            })
+        };
+        let mut listed = self.worktrees_outside(id);
+        // 核实仓库之后才添加了它所在的工作区时，它已经不算在外面。
+        listed
+            .retain(|path| place(path).is_none_or(|key| !is_known(&key) && !catalog.covers(&key)));
+        let paths = known.iter().map(|tree| tree.display_path.clone());
+        let retained = known.iter().map(|tree| RetainedWorktree {
+            id: tree.id.clone(),
+            path: tree.display_path.clone(),
+        });
+        (paths.chain(listed).collect(), retained.collect())
     }
 
     /// 用户主动打开项目。只有这个动作会影响列表排序。
@@ -171,6 +219,7 @@ impl App {
         keys.extend(
             catalog
                 .worktrees_of(&project.id)
+                .filter(|tree| catalog.covers(&tree.key))
                 .map(|tree| tree.key.clone()),
         );
         let plain = !project
@@ -203,6 +252,7 @@ impl App {
         }
         let heads = catalog
             .worktrees_of(&project.id)
+            .filter(|tree| catalog.covers(&tree.key))
             .filter_map(|tree| tree.head.clone());
         let linked = catalog
             .links_of(&project.id)

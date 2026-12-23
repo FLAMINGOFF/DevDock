@@ -90,18 +90,19 @@ pub async fn run(args: impl Iterator<Item = String>) -> Result<(), Box<dyn Error
             GitAccess::Ask => "尚未许可 Git 查询",
         };
         println!("\n{}  {:?}  {access}", project.name, project.markers);
-        for tree in app.worktrees(&project.id).await? {
+        let view = app.project_view(&project.id).await?;
+        for tree in view.worktrees {
             let head = tree
                 .head
                 .as_ref()
                 .map_or("尚无提交", |oid| &oid.as_str()[..7]);
             let branch = tree.branch.as_deref().unwrap_or("分离 HEAD");
-            println!("  工作树  {head}  {branch}  {}", tree.display_path);
+            println!("  工作树  {head}  {branch}  {}", tree.path);
         }
-        for path in app.worktrees_outside(&project.id) {
+        for path in view.outside {
             println!("  工作树  范围外  {path}");
         }
-        for item in app.worktrees_held(&project.id) {
+        for item in view.held {
             println!("  工作树  登记在「{}」里  {}", item.project, item.path);
         }
         for link in app.materials(&project.id).await? {

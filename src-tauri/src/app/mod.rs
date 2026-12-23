@@ -38,7 +38,7 @@ pub use launch::{Blocker, Occupant, PortPlan, ProgramFile, RunPreview};
 pub use material::MaterialDetail;
 pub use open::OpenTarget;
 pub use overview::{BookmarkView, Overview, ProjectCard, RootView};
-pub use project::{MaterialView, ProjectView, RegisteredAs, WorktreeView};
+pub use project::{MaterialView, ProjectView, RegisteredAs, RetainedWorktree, WorktreeView};
 pub use relocate::{KnownCommits, RelocationPreview};
 pub use roots::{Place, RemovalPreview, RootUsage};
 pub use run::{RunFrame, RunView, Stopping};

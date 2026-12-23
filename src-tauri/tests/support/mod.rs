@@ -140,6 +140,22 @@ pub fn write(dir: &Path, path: &str, text: &str) {
     std::fs::write(file, text).unwrap();
 }
 
+/// 在目录之间建立链接。Windows 上用无需管理员权限的目录联接。
+pub fn link_dir(target: &Path, link: &Path) {
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(target, link).unwrap();
+    #[cfg(windows)]
+    {
+        let status = Command::new("cmd")
+            .args(["/C", "mklink", "/J"])
+            .args([link, target])
+            .stdout(std::process::Stdio::null())
+            .status()
+            .unwrap();
+        assert!(status.success());
+    }
+}
+
 pub fn git_in(dir: &Path, args: &[&str]) -> String {
     let mut command = Command::new("git");
     for (name, _) in std::env::vars() {

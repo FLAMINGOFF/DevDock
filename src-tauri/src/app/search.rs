@@ -103,7 +103,9 @@ impl App {
                 let detail = project.display_path.clone();
                 found.push(hit(HitKind::Project, &project.name, detail, rank));
             }
-            for tree in catalog.worktrees_of(&project.id) {
+            // 工作区之外的只能显示位置，找到了也打不开。
+            let trees = catalog.worktrees_of(&project.id);
+            for tree in trees.filter(|tree| catalog.covers(&tree.key)) {
                 let branch = tree.branch.as_deref().unwrap_or("分离 HEAD");
                 // 主工作树与项目同名，按名称只列项目。
                 let own = (tree.key != project.key).then(|| tree.key.name());

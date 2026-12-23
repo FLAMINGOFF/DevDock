@@ -107,7 +107,11 @@ export type DiffTotals = { files: number, added: number, deleted: number,
  */
 binary: number, };
 
-export type DirectoryCheck = { saved: string, current: string, presence: Presence, };
+export type DirectoryCheck = { saved: string, current: string, presence: Presence,
+/**
+ * 不在任何工作区里，例如所在的工作区已经移除。重新添加之后才能读取。
+ */
+outside: boolean, };
 
 export type EntryKind = "file" | "folder" | "link";
 
@@ -362,7 +366,11 @@ folder: string,
 /**
  * 相对工作区的位置，工作区自身为空串。
  */
-rel: string, path: string, markers: Array<Marker>, gitAccess: GitAccess, pinned: boolean, hidden: boolean, lastOpenedMs: number | null, worktrees: number,
+rel: string, path: string, markers: Array<Marker>, gitAccess: GitAccess, pinned: boolean, hidden: boolean, lastOpenedMs: number | null,
+/**
+ * 在工作区里的工作树有几个。
+ */
+worktrees: number,
 /**
  * 上次核对时主工作树的分支与提交。
  */
@@ -379,11 +387,19 @@ export type ProjectEdit = { name?: string, pinned?: boolean, hidden?: boolean, }
 
 export type ProjectId = string;
 
-export type ProjectView = { seq: number, project: ProjectCard, presence: Presence, worktrees: Array<WorktreeView>,
+export type ProjectView = { seq: number, project: ProjectCard, presence: Presence,
 /**
- * Git 登记了、但位于所有工作区之外的工作树。只显示位置。
+ * 在工作区里的工作树，可以选中、比较和运行任务。
+ */
+worktrees: Array<WorktreeView>,
+/**
+ * 位于所有工作区之外的工作树，每个只列一次，只显示位置。
  */
 outside: Array<string>,
+/**
+ * `outside` 里还留着记录的那些。绑定着它的任务和书签都在，重新添加它所在的目录之后可以接着用。
+ */
+retained: Array<RetainedWorktree>,
 /**
  * 属于这个仓库、但仍登记在其他项目里的工作树。
  */
@@ -463,6 +479,11 @@ export type Resolution = { "kind": "commit", oid: Oid, } | { "kind": "missing" }
  * 恢复前的核对结果。每一项都同时给出保存值和现值，由用户决定怎么继续。
  */
 export type ResumePlan = { bookmark: BookmarkView, project: string, directory: DirectoryCheck, version: VersionCheck, material: MaterialCheck | null, task: TaskCheck | null, };
+
+/**
+ * 所在的工作区已经移除，但记录还在的工作树。
+ */
+export type RetainedWorktree = { id: WorktreeId, path: string, };
 
 export type ReviewDecision = { "kind": "confirm", oid: Oid, } | { "kind": "ignore" } | { "kind": "reopen" };
 

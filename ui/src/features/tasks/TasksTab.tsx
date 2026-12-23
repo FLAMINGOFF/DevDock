@@ -69,6 +69,7 @@ function Board({ board, view, tree, place }: Props & { board: TaskBoard }) {
               <Group
                 key={id ?? ''}
                 directory={here ? null : (tasks[0]?.directory ?? null)}
+                away={view.retained.some(tree => tree.id === id)}
                 tasks={tasks}
                 selected={selected.id}
               />
@@ -102,14 +103,21 @@ function groups(tasks: TaskView[], view: ProjectView, tree: WorktreeView | null)
     .sort((a, b) => Number(b.here) - Number(a.here))
 }
 
-function Group(props: { directory: string | null; tasks: TaskView[]; selected: string }) {
-  const { directory, tasks, selected } = props
+function Group(props: {
+  directory: string | null
+  /** 这个目录在工作区之外，里面的任务暂时不能运行。 */
+  away: boolean
+  tasks: TaskView[]
+  selected: string
+}) {
+  const { directory, away, tasks, selected } = props
   const { choose } = useNavigation()
   return (
     <section>
       {directory !== null && (
         <h3 className="cap facts">
           <span className="clip">在 {directory}</span>
+          {away && <Tag tone="warn">在工作区之外</Tag>}
         </h3>
       )}
       {tasks.map(task => (

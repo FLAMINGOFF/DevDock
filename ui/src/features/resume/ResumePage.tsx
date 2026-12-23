@@ -15,6 +15,7 @@ import { Button } from '../../components/Button'
 import { Loading, Tag, Time, type Tone } from '../../components/bits'
 import { count, shortOid } from '../../components/format'
 import { Problem } from '../../components/Problem'
+import { useAddRoot } from '../projects/scans'
 
 /** 恢复之前逐项核对保存值与现值。这里只展示，打开什么由用户逐一决定。 */
 export function ResumePage({ bookmarkId }: { bookmarkId: BookmarkId }) {
@@ -39,6 +40,7 @@ function Plan({ plan }: { plan: ResumePlan }) {
   const { go, openProject } = useNavigation()
   const { say } = useNotice()
   const open = useOpen()
+  const add = useAddRoot()
   const { bookmark, directory, version, material, task } = plan
   const { projectId, worktreeId } = bookmark
   const remove = useMutation({
@@ -69,7 +71,13 @@ function Plan({ plan }: { plan: ResumePlan }) {
         <h1>{bookmark.note || '没有写下一步'}</h1>
       </header>
       <ul className="checks">
-        <Check title="工作目录" {...directoryState(directory)} />
+        <Check title="工作目录" {...directoryState(directory)}>
+          {directory.outside && (
+            <Button icon="plus" busy={add.isPending} onClick={() => add.mutate()}>
+              添加工作区
+            </Button>
+          )}
+        </Check>
         <Check title="代码版本" {...versionState(version)}>
           {version.kind === 'changed' && (
             <Button
@@ -125,6 +133,7 @@ function Plan({ plan }: { plan: ResumePlan }) {
         </Button>
       </div>
       <p className="cap">恢复只会打开位置。不会切换分支、修改文件或启动任何程序。</p>
+      {add.error && <Problem failure={add.error} />}
       {remove.error && <Problem failure={remove.error} />}
     </>
   )
@@ -158,8 +167,22 @@ function Check({
   )
 }
 
-function directoryState({ saved, current, presence }: DirectoryCheck): State {
+function directoryState({ saved, current, presence, outside }: DirectoryCheck): State {
   const path = <code>{current}</code>
+  if (outside) {
+    return {
+      tone: 'warn',
+      label: '在工作区之外',
+      detail: (
+        <>
+          {path}
+          <p className="cap">
+            书签会一直保留。把这个目录或它的上级目录添加为工作区之后，就能从这里继续。
+          </p>
+        </>
+      ),
+    }
+  }
   if (presence === 'missing') return { tone: 'no', label: '找不到目录', detail: path }
   if (presence === 'unknown') return { tone: 'warn', label: '暂时读不到', detail: path }
   if (saved !== current) {

@@ -5,12 +5,13 @@ mod support;
 use std::path::Path;
 use std::sync::Arc;
 
+use devdock_core::adapters::fs::Presence;
 use devdock_core::adapters::sqlite::{ProjectEdit, ReviewDecision};
 use devdock_core::app::{
-    BookmarkDraft, Completeness, LinkedFolder, MissingKind, RootUsage, ScanEvent, ScanReport,
-    TaskDraft, TaskSeen,
+    BookmarkDraft, Completeness, HitKind, LinkedFolder, MissingKind, RootUsage, ScanEvent,
+    ScanReport, TaskDraft, TaskSeen, VersionCheck,
 };
-use devdock_core::domain::ids::{MaterialId, ProjectId, RootId};
+use devdock_core::domain::ids::{MaterialId, ProjectId, RootId, WorktreeId};
 use devdock_core::domain::material::LinkState;
 use devdock_core::domain::task::{Program, TaskKind, TaskSpec};
 use devdock_core::{App, ErrorCode};
@@ -540,6 +541,137 @@ async fn a_workspace_with_only_worktrees_points_to_their_project() {
     let report = scan(&app, &main).await;
     assert_eq!(listed(&report), [("App", vec!["App-near"])]);
     assert!(report.linked.is_empty());
+}
+
+fn names(names: &[&str]) -> Vec<String> {
+    names.iter().map(|name| (*name).to_owned()).collect()
+}
+
+/// 项目页上的工作树：在工作区里的和在外面的目录名，以及外面那些里还留着记录的。
+async fn trees(app: &App, project: &ProjectId) -> (Vec<String>, Vec<String>, Vec<WorktreeId>) {
+    let view = app.project_view(project).await.unwrap();
+    let name = |path: &String| Path::new(path).file_name().unwrap().display().to_string();
+    let retained = view.retained.into_iter().map(|tree| tree.id);
+    (
+        view.worktrees.into_iter().map(|tree| tree.name).collect(),
+        view.outside.iter().map(name).collect(),
+        retained.collect(),
+    )
+}
+
+#[tokio::test]
+async fn a_worktree_left_outside_is_listed_once_and_keeps_its_records() {
+    let bench = Bench::new();
+    let repo = bench.repo("App");
+    repo.commit("一", &[("a.txt", "1\n")]);
+    let disk = bench.outside("另一块盘");
+    std::fs::create_dir(&disk).unwrap();
+    for name in ["App-hotfix", "App-spare"] {
+        repo.detached_worktree(&disk.join(name));
+    }
+    // 经由链接选中的工作区，显示的写法和 Git 列出的不一样。
+    let link = bench.outside("快捷方式");
+    link_dir(&disk, &link);
+
+    let git = RecordingGit::new();
+    let app = bench.open_with(git.clone());
+    let (_, project) = scan_allowing(&app, &bench.work(), "App").await;
+    let project = project.id;
+    let away = add_root(&app, &link).await;
+    scan(&app, &away).await;
+    let all = names(&["App", "App-hotfix", "App-spare"]);
+    assert_eq!(trees(&app, &project).await, (all.clone(), vec![], vec![]));
+    let known = app.worktrees(&project).await.unwrap();
+    let id = |name: &str| {
+        let tree = known.iter().find(|tree| tree.key.name() == name);
+        tree.unwrap().id.clone()
+    };
+    let (hotfix, spare) = (id("App-hotfix"), id("App-spare"));
+
+    // 一个绑定着任务和书签，另一个什么也没有。
+    let program = Program::Tool { name: "go".into() };
+    let task = TaskDraft {
+        seen: None,
+        project_id: project.clone(),
+        worktree_id: Some(hotfix.clone()),
+        name: "测试".into(),
+        spec: TaskSpec::new(TaskKind::Once, program, vec!["test".into()]),
+    };
+    let task = app.save_task(task).await.unwrap();
+    let draft = |id, note: &str| BookmarkDraft {
+        id,
+        project_id: project.clone(),
+        worktree_id: Some(hotfix.clone()),
+        material_id: None,
+        file: None,
+        task_id: Some(task.clone()),
+        note: note.into(),
+    };
+    let mark = app.save_bookmark(draft(None, "留着")).await.unwrap();
+    let found = async |app: &App| {
+        let hits = app.search("App-hotfix").await.unwrap().hits;
+        let trees = hits.into_iter().filter(|hit| hit.kind == HitKind::Worktree);
+        let card = app.overview().await.unwrap().projects.remove(0);
+        (trees.count(), card.worktrees)
+    };
+    assert_eq!(found(&app).await, (1, 3));
+
+    app.remove_root(&away).await.unwrap();
+    let asked = git.dirs().len();
+    let main = names(&["App"]);
+    let outside = names(&["App-hotfix", "App-spare"]);
+    let before = trees(&app, &project).await;
+    let records = vec![hotfix.clone(), spare];
+    assert_eq!(before, (main.clone(), outside.clone(), records));
+    app.refresh_project(&project).await.unwrap();
+    // 没有用到的记录清掉了，位置仍然由 Git 列出。
+    let settled = (main.clone(), outside, vec![hotfix.clone()]);
+    assert_eq!(trees(&app, &project).await, settled);
+    assert_eq!(found(&app).await, (0, 1), "只列能打开的");
+    drop(app);
+
+    // 重启之后还没有核实过仓库，先只知道留着记录的那一个。
+    let app = bench.open_with(git.clone());
+    let bound = (main, names(&["App-hotfix"]), vec![hotfix.clone()]);
+    assert_eq!(trees(&app, &project).await, bound);
+    app.refresh_project(&project).await.unwrap();
+    assert_eq!(trees(&app, &project).await, settled);
+
+    // 书签照样核对得出原因，也可以只改备注。不能新建，任务也不能运行。
+    let plan = app.preview_resume(&mark.id).await.unwrap();
+    assert!(plan.directory.outside);
+    assert_eq!(plan.directory.presence, Presence::Unknown);
+    assert!(matches!(plan.version, VersionCheck::Unknown { .. }));
+    let noted = app.save_bookmark(draft(Some(mark.id.clone()), "改了备注"));
+    let noted = noted.await.unwrap();
+    assert_eq!(noted.note, "改了备注");
+    assert_eq!(
+        (noted.worktree_id, noted.head),
+        (mark.worktree_id, mark.head)
+    );
+    assert_eq!(
+        (noted.directory, noted.task_id),
+        (mark.directory, mark.task_id)
+    );
+    let refused = app.save_bookmark(draft(None, "新的")).await.unwrap_err();
+    assert_eq!(refused.code, ErrorCode::OutOfScope);
+    let refused = app.prepare_run("main", &task, None).await.unwrap_err();
+    assert_eq!(refused.code, ErrorCode::OutOfScope);
+    let dirs = git.dirs().split_off(asked);
+    assert!(!dirs.is_empty());
+    assert!(dirs.iter().all(|dir| dir.ends_with("App")), "{dirs:?}");
+
+    // 重新添加之后接着用原来的记录。
+    let away = add_root(&app, &link).await;
+    let back = (names(&["App", "App-hotfix"]), vec![], vec![]);
+    assert_eq!(trees(&app, &project).await, back, "已经不在外面");
+    scan(&app, &away).await;
+    assert_eq!(trees(&app, &project).await, (all, vec![], vec![]));
+    let plan = app.preview_resume(&mark.id).await.unwrap();
+    assert!(!plan.directory.outside);
+    assert_eq!(plan.directory.presence, Presence::Present);
+    assert!(matches!(plan.version, VersionCheck::Same { .. }));
+    assert_eq!(plan.task.unwrap().id, task);
 }
 
 #[tokio::test]

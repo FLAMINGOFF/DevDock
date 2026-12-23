@@ -18,7 +18,7 @@ import { GitAccess, useGitAccess } from './GitAccess'
 import { MARKERS } from './labels'
 import { ProjectSettings } from './ProjectSettings'
 import { Relocate } from './Relocate'
-import { currentTab, currentTree, tabsOf } from './selection'
+import { awayTree, currentTab, currentTree, tabsOf } from './selection'
 import { useRepositoryCheck, useWatch } from './tracking'
 import { Worktrees } from './Worktrees'
 
@@ -207,12 +207,20 @@ function Repository(props: {
   const { view, tree, place, failure, children } = props
   const tab = currentTab(view, place)
   const lost = place.worktreeId !== null && tree !== null && tree.id !== place.worktreeId
+  const away = awayTree(view, place)
   return (
     <>
       {failure && view.presence === 'present' && <Problem failure={failure}>{children}</Problem>}
       {lost && (
         <p className="note warn">
-          之前选中的工作树已经不在这个仓库里，现在显示的是
+          {away ? (
+            <>
+              <code>{away.path}</code> 不在任何工作区里，把它所在的目录添加为工作区后才能查看。
+            </>
+          ) : (
+            '之前选中的工作树已经不在这个仓库里，'
+          )}
+          现在显示的是
           <code>{tree.path}</code>。
         </p>
       )}

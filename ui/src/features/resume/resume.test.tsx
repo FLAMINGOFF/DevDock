@@ -31,7 +31,7 @@ function plan(change: Partial<ResumePlan> = {}): ResumePlan {
   return {
     bookmark: bookmark(),
     project: 'Harbor',
-    directory: { saved: directory, current: directory, presence: 'present' },
+    directory: { saved: directory, current: directory, presence: 'present', outside: false },
     version: { kind: 'same', commit: commit('b', '修复重连') },
     material: null,
     task: null,
@@ -364,6 +364,78 @@ test('书签改到另一个目录时写明，绑定在原来目录的任务不�
   dialog = await update(user, '核对结论')
   expect(dialog.queryByText(/在另一个目录/)).toBeNull()
   expect(await save(desk, user)).toMatchObject({ ...kept, worktreeId: 'main-tree' })
+})
+
+test('书签的目录在工作区之外时提示重新添加，只改备注不会换掉它', async () => {
+  const away = { id: 'away', path: 'E:\\side\\Harbor-hotfix' }
+  const mark = bookmark({
+    worktreeId: 'away',
+    directory: away.path,
+    taskId: 'demo',
+    task: '启动演示',
+    head: oid('a'),
+  })
+  const desk = new Desk({ view: project({ outside: [away.path], retained: [away] }) })
+  desk.board.tasks = [task({ worktreeId: 'away', directory: away.path })]
+  desk.on('save_bookmark', ({ draft }) => bookmark(draft))
+  desk.on('pick_root', () => null)
+  const reason = failure('OUT_OF_SCOPE', '该位置不在已添加的工作区内。')
+  const checked = { id: 'demo', name: '启动演示', savedRevision: 1, currentRevision: 1 }
+  const user = await resume(
+    desk,
+    plan({
+      bookmark: mark,
+      directory: { saved: away.path, current: away.path, presence: 'unknown', outside: true },
+      version: { kind: 'unknown', oid: oid('a'), reason },
+      task: { ...checked, moved: false },
+    }),
+  )
+  expect(state('工作目录')).toHaveTextContent('在工作区之外')
+  expect(screen.getByRole('button', { name: '用编辑器打开目录' })).toBeDisabled()
+  await user.click(within(state('工作目录')).getByRole('button', { name: '添加工作区' }))
+  expect(desk.got('pick_root')).toHaveLength(1)
+
+  // 项目页只提到它一次，显示的是主工作树。
+  await user.click(screen.getByRole('button', { name: '查看项目' }))
+  expect(await screen.findByText(/不在任何工作区里/)).toHaveTextContent(away.path)
+  const trees = within(screen.getByRole('region', { name: '工作树' }))
+  expect(trees.getAllByText(away.path)).toHaveLength(1)
+  expect(trees.getByText('另有 1 个工作树在工作区之外，只显示位置')).toBeVisible()
+  expect(trees.getByText(/绑定在那里的书签和任务都还保留着/)).toBeInTheDocument()
+  expect(trees.getByRole('button', { name: /^main/ })).toHaveAttribute('aria-pressed', 'true')
+  const group = await screen.findByRole('heading', { name: /^在 .*Harbor-hotfix\s*在工作区之外$/ })
+  expect(group).toBeVisible()
+
+  let dialog = await start(user)
+  expect(dialog.getByText(away.path)).toBeVisible()
+  expect(dialog.getByText('aaaaaaa')).toBeVisible()
+  expect(dialog.getByText(/^现在打不开这个目录/)).toHaveTextContent('仍然保留书签原来的目录')
+  await user.type(dialog.getByLabelText('下一步'), '！')
+  const same = { id: mark.id, worktreeId: 'away', taskId: 'demo' }
+  expect(await save(desk, user)).toMatchObject({ ...same, note: `${mark.note}！` })
+
+  // 自己点选了别的工作树，才改成它。
+  await user.click(screen.getByRole('button', { name: /^main/ }))
+  expect(screen.queryByText(/不在任何工作区里/)).toBeNull()
+  dialog = await start(user)
+  expect(dialog.queryByText(/^现在打不开这个目录/)).toBeNull()
+  expect(dialog.getByText(/^这个书签原来在/)).toHaveTextContent(away.path)
+  expect(await save(desk, user)).toMatchObject({ worktreeId: 'main-tree', taskId: null })
+})
+
+test('收回读取仓库的许可之后，只改备注也不会换掉书签的目录', async () => {
+  const hotfix = tree({ id: 'hotfix', path: 'D:\\work\\Harbor-hotfix', main: false, branch: 'fix' })
+  const mark = bookmark({ worktreeId: 'hotfix', directory: hotfix.path, head: oid('a') })
+  const locked = card({ gitAccess: 'denied' })
+  const desk = new Desk({ view: project({ project: locked, worktrees: [tree(), hotfix] }) })
+  desk.on('save_bookmark', ({ draft }) => bookmark(draft))
+  const user = await resume(desk, plan({ bookmark: mark }))
+  await user.click(screen.getByRole('button', { name: '回到这个位置' }))
+  await screen.findByRole('heading', { name: 'Harbor', level: 1 })
+  const dialog = await start(user)
+  expect(dialog.getByText(hotfix.path)).toBeVisible()
+  expect(dialog.getByText('aaaaaaa')).toBeVisible()
+  expect(await save(desk, user)).toMatchObject({ id: mark.id, worktreeId: 'hotfix' })
 })
 
 test('任务读不出来时，更新书签仍然保留它原来的任务', async () => {

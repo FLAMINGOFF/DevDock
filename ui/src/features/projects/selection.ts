@@ -7,10 +7,14 @@ import type {
   MaterialView,
   Oid,
   ProjectView,
+  RetainedWorktree,
   TaskView,
   WorktreeId,
   WorktreeView,
 } from '../../bridge/types'
+
+/** 任务和书签绑定的目录，也可以是工作区之外、只剩记录的那些。 */
+export type Tree = WorktreeView | RetainedWorktree
 
 const REPOSITORY: [Tab, ...Tab[]] = ['materials', 'compare', 'changes', 'tasks']
 const FOLDER: [Tab, ...Tab[]] = ['files', 'tasks']
@@ -38,6 +42,11 @@ export function currentTree(view: ProjectView, place: ProjectPlace): WorktreeVie
   const { worktrees } = view
   const chosen = worktrees.find(tree => tree.id === place.worktreeId)
   return chosen ?? worktrees.find(tree => tree.main) ?? worktrees[0] ?? null
+}
+
+/** 选中的工作树在工作区之外，例如书签绑定在已经移除的工作区里。这时页面上显示的是另一个。 */
+export function awayTree(view: ProjectView, place: ProjectPlace): RetainedWorktree | null {
+  return view.retained.find(tree => tree.id === place.worktreeId) ?? null
 }
 
 export function passes(filter: MaterialFilter, material: MaterialView, head: Oid | null): boolean {
@@ -71,7 +80,7 @@ export function currentFile(material: MaterialView, place: ProjectPlace): string
 }
 
 /** 任务绑定的目录是不是正在查看的这一个。没有指定工作树和指定主工作树，说的都是项目目录。 */
-export function isHere(view: ProjectView, tree: WorktreeView | null, task: TaskView): boolean {
+export function isHere(view: ProjectView, tree: Tree | null, task: TaskView): boolean {
   return directoryId(view, task.worktreeId) === directoryId(view, tree?.id ?? null)
 }
 

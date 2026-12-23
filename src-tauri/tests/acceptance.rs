@@ -17,22 +17,6 @@ use devdock_core::domain::oid::Oid;
 use devdock_core::{ErrorCode, sample};
 use support::*;
 
-/// 在目录之间建立链接。Windows 上用无需管理员权限的目录联接。
-fn link_dir(target: &Path, link: &Path) {
-    #[cfg(unix)]
-    std::os::unix::fs::symlink(target, link).unwrap();
-    #[cfg(windows)]
-    {
-        let status = std::process::Command::new("cmd")
-            .args(["/C", "mklink", "/J"])
-            .args([link, target])
-            .stdout(std::process::Stdio::null())
-            .status()
-            .unwrap();
-        assert!(status.success());
-    }
-}
-
 /// 收回或恢复列出目录内容的权限。
 fn set_listable(dir: &Path, listable: bool) {
     #[cfg(unix)]

@@ -545,6 +545,25 @@ test('建议要核对后才会保存，复制的任务绑定正在查看的工�
   expect(screen.getByLabelText('在哪个工作树运行')).toHaveDisplayValue('D:\\work\\Harbor')
 })
 
+test('任务绑定的目录在工作区之外时写明，可以改到别的工作树', async () => {
+  const away = { id: 'away', path: 'E:\\side\\Harbor-hotfix' }
+  const desk = withTasks(task({ worktreeId: 'away', directory: away.path }))
+  desk.view = project({ outside: [away.path], retained: [away] })
+  desk.on('save_task', () => 'demo')
+  const user = await open(desk)
+  const group = await screen.findByRole('heading', { name: /^在 .*Harbor-hotfix\s*在工作区之外$/ })
+  expect(group).toBeVisible()
+  await user.click(screen.getByRole('button', { name: '编辑任务' }))
+  const place = screen.getByLabelText(/^在哪个工作树运行/)
+  expect(place).toHaveDisplayValue(`${away.path}（在工作区之外）`)
+  expect(screen.getByText(/请先把这个目录添加为工作区/)).toBeVisible()
+  await user.selectOptions(place, 'main-tree')
+  expect(screen.queryByText(/请先把这个目录添加为工作区/)).toBeNull()
+  await user.click(screen.getByRole('button', { name: '保存' }))
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  expect(desk.got('save_task')[0].draft).toMatchObject({ worktreeId: 'main-tree' })
+})
+
 test('修改时带上看到的版本，别处先改过就不覆盖', async () => {
   const desk = withTasks(task({ revision: 3 }))
   desk.on('save_task', () => {

@@ -57,6 +57,8 @@ pub struct DirectoryCheck {
     pub saved: String,
     pub current: String,
     pub presence: Presence,
+    /// 不在任何工作区里，例如所在的工作区已经移除。重新添加之后才能读取。
+    pub outside: bool,
 }
 
 #[derive(Debug, Clone, Serialize, TS)]
@@ -162,12 +164,14 @@ impl App {
         let (key, display_path) = catalog
             .directory(&project.id, draft.worktree_id.as_ref())
             .ok_or_else(|| AppError::not_found("工作树"))?;
-        verify_in_roots(&catalog.roots, key).await?;
         // 版本和任务都属于工作目录，换了目录就不能沿用。
         let stayed = before.filter(|item| {
             let worktrees = [&item.worktree_id, &draft.worktree_id];
             same_directory(&catalog, &project.id, worktrees)
         });
+        if stayed.is_none() {
+            verify_in_roots(&catalog.roots, key).await?;
+        }
         let head = self.current_head(project, draft.worktree_id.as_ref());
         let item = Bookmark {
             head: match head.await {
@@ -228,6 +232,7 @@ impl App {
                 saved: item.cwd_display_path.clone(),
                 current: current.to_owned(),
                 presence,
+                outside: !catalog.covers(key),
             },
             version: self.check_version(&item).await?,
             material: self.check_material(&catalog, &item).await?,
