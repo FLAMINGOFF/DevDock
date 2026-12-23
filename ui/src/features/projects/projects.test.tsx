@@ -260,6 +260,7 @@ test('移除工作区之前列出会删除的记录，有任务在运行时不�
   const dialog = screen.getByRole('dialog', { name: '移除工作区' })
   const listed = /1 个项目、3 个任务、2 个书签、4 条确认、忽略或手工添加过的资料关联/
   expect(await within(dialog).findByText(listed)).toBeVisible()
+  expect(within(dialog).getByText(/资料关联，以及任务的运行记录。这些记录不能恢复。/)).toBeVisible()
   expect(within(dialog).queryByText(/其他工作区/)).toBeNull()
   await user.click(within(dialog).getByRole('button', { name: '移除' }))
   expect(await within(dialog).findByText(/还有任务在运行/)).toBeVisible()

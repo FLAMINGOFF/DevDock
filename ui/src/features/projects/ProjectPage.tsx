@@ -220,8 +220,7 @@ function Repository(props: {
           ) : (
             '之前选中的工作树已经不在这个仓库里，'
           )}
-          现在显示的是
-          <code>{tree.path}</code>。
+          现在显示的是 <code>{tree.path}</code>。
         </p>
       )}
       <Worktrees view={view} selected={tree} />

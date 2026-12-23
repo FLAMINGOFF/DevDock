@@ -70,7 +70,8 @@ export function RemoveRoot({ root, onClose }: { root: RootView; onClose: () => v
         <p>
           DevDock 会删除与它有关的记录：{count(listed.projects)} 个项目、
           {count(listed.tasks)} 个任务、{count(listed.bookmarks)} 个书签、
-          {count(listed.reviews)} 条确认、忽略或手工添加过的资料关联。这些记录不能恢复。
+          {count(listed.reviews)} 条确认、忽略或手工添加过的资料关联
+          {listed.tasks > 0 && '，以及任务的运行记录'}。这些记录不能恢复。
         </p>
       )}
       {listed && listed.detachedBookmarks > 0 && (
