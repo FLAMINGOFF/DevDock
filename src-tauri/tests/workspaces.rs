@@ -698,3 +698,40 @@ async fn worktrees_of_a_repository_with_its_data_elsewhere_find_their_project() 
     assert_eq!(app.worktrees(&project.id).await.unwrap().len(), 2);
     assert_eq!(app.projects().await.unwrap().len(), 1);
 }
+
+/// 有目录没有读到的一轮不算完整，不能写成刚刚完整扫描过。
+#[tokio::test]
+async fn only_a_complete_scan_is_remembered_as_one() {
+    let bench = Bench::new();
+    let repo = bench.repo("组/App");
+    repo.commit("一", &[("a.txt", "1\n")]);
+    let app = bench.open();
+    let (outer, _) = scan_allowing(&app, &bench.work(), "App").await;
+    // 两个工作区上次完整扫描的时间，外层的在前。
+    let times = async |app: &App| -> Vec<Option<i64>> {
+        let roots = app.overview().await.unwrap().roots.into_iter();
+        roots.map(|root| root.scanned_ms).collect()
+    };
+    let complete = scan(&app, &outer).await;
+    assert_eq!(complete.completeness, Completeness::Complete);
+    assert_eq!(times(&app).await, [Some(complete.finished_ms)]);
+
+    let head = repo.dir.join(".git/HEAD");
+    std::fs::rename(&head, bench.outside("HEAD")).unwrap();
+    let inner = add_root(&app, &bench.work().join("组")).await;
+    for root in [&outer, &inner] {
+        let report = scan(&app, root).await;
+        assert_eq!(report.completeness, Completeness::Partial);
+        assert!(report.finished_ms > complete.finished_ms);
+        assert_eq!(times(&app).await, [Some(complete.finished_ms), None]);
+    }
+    drop(app);
+    let app = bench.open();
+    assert_eq!(times(&app).await, [Some(complete.finished_ms), None]);
+
+    std::fs::rename(bench.outside("HEAD"), &head).unwrap();
+    let report = scan(&app, &inner).await;
+    assert_eq!(report.completeness, Completeness::Complete);
+    let expected = [Some(complete.finished_ms), Some(report.finished_ms)];
+    assert_eq!(times(&app).await, expected);
+}

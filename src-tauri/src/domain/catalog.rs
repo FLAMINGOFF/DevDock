@@ -17,7 +17,7 @@ pub struct Root {
     pub id: RootId,
     pub key: PathKey,
     pub display_path: String,
-    /// 最近一次完成扫描的时间。
+    /// 最近一次完整扫描的时间。中途停止的，或者有目录没有读到的，都不更新它。
     pub scanned_ms: Option<i64>,
 }
 

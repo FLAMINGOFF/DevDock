@@ -504,7 +504,7 @@ export type RootId = string;
 
 export type RootView = { id: RootId, path: string,
 /**
- * 最近一次完成扫描的时间。
+ * 最近一次完整扫描的时间。
  */
 scannedMs: number | null, scanning: boolean, };
 

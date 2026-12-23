@@ -5,7 +5,8 @@ import { createContext, type ReactNode, useCallback, useContext, useMemo, useSta
 import { useNavigation } from '../../app/navigation'
 import { type Failure, toFailure } from '../../bridge/errors'
 import { useSpace } from '../../bridge/space'
-import type { RootId } from '../../bridge/types'
+import type { RootId, RootView } from '../../bridge/types'
+import { Time } from '../../components/bits'
 
 interface Scan {
   /** 正在进行时已经看过多少内容。 */
@@ -49,6 +50,17 @@ export function useScans(): ScansValue {
   const value = useContext(ScansContext)
   if (!value) throw new Error('缺少 ScansProvider')
   return value
+}
+
+/** 这个工作区上次什么时候完整扫描过。有目录没有读到，或者中途停止的都不算。 */
+export function LastCompleteScan({ root }: { root: RootView }) {
+  if (root.scannedMs === null) return <span>还没有完整扫描过</span>
+  return (
+    <span>
+      上次完整扫描：
+      <Time ms={root.scannedMs} />
+    </span>
+  )
 }
 
 /** 选择工作区并立即扫描。 */

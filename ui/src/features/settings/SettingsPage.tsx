@@ -7,10 +7,10 @@ import { machine } from '../../bridge/commands'
 import { useTools } from '../../bridge/space'
 import type { Overview, RootView, Tools } from '../../bridge/types'
 import { Button } from '../../components/Button'
-import { Loading, Tag, Time } from '../../components/bits'
+import { Loading, Tag } from '../../components/bits'
 import { Problem } from '../../components/Problem'
 import { RemoveRoot } from '../projects/RemoveRoot'
-import { useAddRoot } from '../projects/scans'
+import { LastCompleteScan, useAddRoot } from '../projects/scans'
 
 export function SettingsPage({ overview }: { overview: Overview }) {
   const tools = useTools()
@@ -54,14 +54,7 @@ function Roots({ roots }: { roots: RootView[] }) {
             <div className="grow">
               <code>{root.path}</code>
               <div className="cap">
-                {root.scannedMs === null ? (
-                  '还没有完整扫描过'
-                ) : (
-                  <>
-                    上次完整扫描：
-                    <Time ms={root.scannedMs} />
-                  </>
-                )}
+                <LastCompleteScan root={root} />
               </div>
             </div>
             <Button onClick={() => go({ page: 'scan', rootId: root.id })}>扫描结果</Button>

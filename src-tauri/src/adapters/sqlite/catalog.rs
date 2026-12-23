@@ -363,6 +363,7 @@ impl ScanWriter<'_> {
         .await
     }
 
+    /// 记下这一轮完整扫描的时间。
     pub async fn finish_scan(&self, root: &RootId, at_ms: i64) -> StoreResult<()> {
         let root = root.clone();
         self.write(move |tx, _| {

@@ -14,13 +14,13 @@ import type {
   Skipped,
 } from '../../bridge/types'
 import { Button } from '../../components/Button'
-import { Tag, Time } from '../../components/bits'
+import { Tag } from '../../components/bits'
 import { count } from '../../components/format'
 import { Icon } from '../../components/Icon'
 import { Problem } from '../../components/Problem'
 import { MARKERS, MISSING, SKIPPED } from './labels'
 import { RemoveRoot } from './RemoveRoot'
-import { useScans } from './scans'
+import { LastCompleteScan, useScans } from './scans'
 
 export function ScanPage({ root, overview }: { root: RootView; overview: Overview }) {
   const { api } = useSpace()
@@ -55,12 +55,7 @@ export function ScanPage({ root, overview }: { root: RootView; overview: Overvie
                 `，已查看 ${count(scan.progress.folders)} 个目录，找到 ${count(scan.progress.projects)} 个项目`}
             </span>
           ) : (
-            root.scannedMs !== null && (
-              <span>
-                上次完整扫描：
-                <Time ms={root.scannedMs} />
-              </span>
-            )
+            <LastCompleteScan root={root} />
           )}
         </p>
       </header>
@@ -81,8 +76,9 @@ function Report({ report, overview }: { report: ScanReport; overview: Overview }
       {report.completeness !== 'complete' && (
         <p className="note warn">
           {report.completeness === 'cancelled'
-            ? '扫描已停止。没有核实的内容保持原样，不会当作已删除。'
-            : '有些目录没有读到。没有核实的内容保持原样，不会当作已删除。'}
+            ? '这次扫描中途停止，不算完整扫描。'
+            : '这次扫描有些目录没有读到，不算完整扫描。'}
+          没有核实的内容保持原样，不会当作已删除。
         </p>
       )}
       <Group title="项目" size={projects.length} open>

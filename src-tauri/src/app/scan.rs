@@ -398,14 +398,15 @@ impl App {
         let finished_ms = self.clock.now_ms();
         // 停止的要求可能在任何一步之后到来。写下完成时间之前再看一次。
         cancelled |= ticket.cancel.is_cancelled();
-        if !cancelled {
-            writer.finish_scan(&root.id, finished_ms).await?;
-        }
         let completeness = match (cancelled, issues.is_empty()) {
             (true, _) => Completeness::Cancelled,
             (false, false) => Completeness::Partial,
             (false, true) => Completeness::Complete,
         };
+        // 有目录没有读到时，只在报告里说明，不能说成刚刚完整扫描过。
+        if completeness == Completeness::Complete {
+            writer.finish_scan(&root.id, finished_ms).await?;
+        }
 
         let known = self.known_in(root).await?;
         // 这一轮走到过的目录。它们现在是不是工作树，以刚刚看到的为准。

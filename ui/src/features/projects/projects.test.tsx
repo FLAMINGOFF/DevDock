@@ -1,6 +1,12 @@
 import { act, screen, waitFor, within } from '@testing-library/react'
 import { expect, test, vi } from 'vitest'
-import type { Change, RelocationPreview, RemovalPreview, ScanReport } from '../../bridge/types'
+import type {
+  Change,
+  RelocationPreview,
+  RemovalPreview,
+  RootView,
+  ScanReport,
+} from '../../bridge/types'
 import { Desk, failure } from '../../test/desk'
 import { card, NOW, overview, project, root, tree } from '../../test/fixtures'
 
@@ -104,6 +110,49 @@ test('扫描途中目录又变了，由新的一轮给出结果，不当作出�
   })
   await user.click(screen.getByRole('button', { name: '重新扫描' }))
   expect(await screen.findByRole('alert')).toHaveTextContent('工作区暂时无法访问。')
+})
+
+test('没有做完的扫描不算完整扫描，时间停在上一次', async () => {
+  const complete = new Date(2024, 0, 2, 9, 5).getTime()
+  const desk = new Desk({ overview: overview({ roots: [{ ...root, scannedMs: complete }] }) })
+  const issue = { rel: 'Harbor', code: 'ACCESS_DENIED' as const, message: '没有权限读取。' }
+  desk.on('scan_report', () => report({ completeness: 'partial', issues: [issue] }))
+  const user = desk.open()
+  const page = () => within(screen.getByRole('main'))
+  await user.click(await screen.findByRole('button', { name: 'work' }))
+  expect(await screen.findByText(/有些目录没有读到，不算完整扫描/)).toBeVisible()
+  expect(page().getByText(/^上次完整扫描：/)).toHaveTextContent('上次完整扫描：2024年1月2日')
+
+  desk.on('scan_report', () => report({ completeness: 'cancelled' }))
+  desk.overview = overview({ roots: [{ ...root, scannedMs: null }] })
+  await desk.tell({ kind: 'scan', rootId: root.id, running: false })
+  await desk.tell({ kind: 'catalog' })
+  expect(await screen.findByText(/中途停止，不算完整扫描/)).toBeVisible()
+  expect(await page().findByText('还没有完整扫描过')).toBeVisible()
+  await user.click(screen.getByRole('button', { name: '设置' }))
+  expect(await screen.findByRole('heading', { name: '设置' })).toBeVisible()
+  expect(page().getByText('还没有完整扫描过')).toBeVisible()
+})
+
+test('页脚的时间对全部工作区都成立', async () => {
+  const long = new Date(2024, 0, 2, 9, 5).getTime()
+  const disk = { ...root, id: 'disk', path: 'E:\\disk', scannedMs: long }
+  const desk = new Desk({ overview: overview({ roots: [root, disk] }) })
+  desk.open()
+  const foot = await screen.findByRole('contentinfo')
+  await waitFor(() => expect(foot).toHaveTextContent(/^全部工作区上次完整扫描：2024年1月2日$/))
+
+  const show = async (roots: RootView[]) => {
+    desk.overview = overview({ roots })
+    await desk.tell({ kind: 'catalog' })
+  }
+  await show([disk])
+  await waitFor(() => expect(foot).toHaveTextContent(/^上次完整扫描：2024年1月2日$/))
+  await show([root, { ...disk, scannedMs: null }])
+  await waitFor(() => expect(foot).toHaveTextContent(/^有工作区还没有完整扫描过$/))
+  // 第一次扫描还没有结束，不急着下结论。
+  await show([root, { ...disk, scannedMs: null, scanning: true }])
+  await waitFor(() => expect(foot).toHaveTextContent(/^$/))
 })
 
 test('得到许可之前不查询仓库', async () => {

@@ -30,7 +30,7 @@ pub struct Overview {
 pub struct RootView {
     pub id: RootId,
     pub path: String,
-    /// 最近一次完成扫描的时间。
+    /// 最近一次完整扫描的时间。
     pub scanned_ms: Option<i64>,
     pub scanning: bool,
 }

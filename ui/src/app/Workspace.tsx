@@ -1,6 +1,6 @@
 import { machine } from '../bridge/commands'
 import { useLiveUpdates, useOverview, useSpace } from '../bridge/space'
-import type { Overview } from '../bridge/types'
+import type { Overview, RootView } from '../bridge/types'
 import { Button, IconButton } from '../components/Button'
 import { Loading, Time } from '../components/bits'
 import { Icon, Logo } from '../components/Icon'
@@ -135,7 +135,6 @@ function Header({ overview }: { overview: Overview | undefined }) {
 function Foot({ overview }: { overview: Overview | undefined }) {
   const { space } = useSpace()
   const { notice, clear } = useNotice()
-  const scanned = overview?.roots.map(root => root.scannedMs ?? 0) ?? []
   if (notice && 'failure' in notice) {
     return (
       <footer className="foot failed">
@@ -157,14 +156,23 @@ function Foot({ overview }: { overview: Overview | undefined }) {
       {space === 'sample' ? (
         <span>改动只影响样例</span>
       ) : (
-        scanned.length > 0 &&
-        Math.max(...scanned) > 0 && (
-          <span>
-            上次扫描：
-            <Time ms={Math.max(...scanned)} />
-          </span>
-        )
+        overview && <Scanned roots={overview.roots} />
       )}
     </footer>
+  )
+}
+
+/** 列表里的内容最早可能是什么时候的。有好几个工作区时，以最久没有完整扫描过的那个为准。 */
+function Scanned({ roots }: { roots: RootView[] }) {
+  const times = roots.flatMap(root => root.scannedMs ?? [])
+  if (times.length < roots.length) {
+    return roots.some(root => root.scanning) ? null : <span>有工作区还没有完整扫描过</span>
+  }
+  if (times.length === 0) return null
+  return (
+    <span>
+      {roots.length > 1 && '全部工作区'}上次完整扫描：
+      <Time ms={Math.min(...times)} />
+    </span>
   )
 }
