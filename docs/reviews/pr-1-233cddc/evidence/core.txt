@@ -1,0 +1,359 @@
+   Compiling windows-link v0.2.1
+   Compiling proc-macro2 v1.0.107
+   Compiling quote v1.0.47
+   Compiling unicode-ident v1.0.27
+   Compiling bytes v1.12.2
+   Compiling pin-project-lite v0.2.19
+   Compiling windows-sys v0.61.2
+   Compiling itoa v1.0.19
+   Compiling windows-link v0.101.0
+   Compiling windows-result v0.4.1
+   Compiling windows-strings v0.5.1
+   Compiling find-msvc-tools v0.1.18
+   Compiling rustversion v1.0.23
+   Compiling shlex v2.0.1
+   Compiling futures-core v0.3.34
+   Compiling cc v1.15.0
+   Compiling http v1.6.0
+   Compiling httparse v1.10.1
+   Compiling mio v1.2.6
+   Compiling socket2 v0.6.7
+   Compiling syn v3.0.10
+   Compiling syn v2.0.119
+   Compiling getrandom v0.4.4
+   Compiling cfg-if v1.0.5
+   Compiling serde_core v1.0.230
+   Compiling vcpkg v0.2.15
+   Compiling pkg-config v0.3.34
+   Compiling winapi-util v0.1.11
+   Compiling http-body v1.1.0
+   Compiling thiserror v2.0.21
+   Compiling libsqlite3-sys v0.41.0
+   Compiling libc v0.2.192
+   Compiling bitflags v2.13.2
+   Compiling try-lock v0.2.5
+   Compiling foldhash v0.2.0
+   Compiling smallvec v1.16.7
+   Compiling zmij v1.0.23
+   Compiling encoding_rs v0.8.44
+   Compiling hashbrown v0.17.2
+   Compiling want v0.3.2
+   Compiling same-file v1.0.6
+   Compiling termcolor v1.4.1
+   Compiling windows-threading v0.2.1
+   Compiling serde v1.0.230
+   Compiling serde_json v1.0.157
+   Compiling notify v9.0.1
+   Compiling atomic-waker v1.1.2
+   Compiling hashlink v0.12.3
+   Compiling walkdir v2.5.1
+   Compiling tokio-macros v2.7.2
+   Compiling thiserror-impl v2.0.21
+   Compiling serde_derive v1.0.230
+   Compiling windows-implement v0.60.2
+   Compiling windows-interface v0.59.3
+   Compiling tokio v1.55.0
+   Compiling ts-rs-macros v12.0.1
+   Compiling windows-core v0.62.2
+   Compiling notify-types v2.3.1
+   Compiling windows-sys v0.101.0
+   Compiling windows-future v0.3.2
+   Compiling windows-collections v0.3.2
+   Compiling windows-numerics v0.3.1
+   Compiling scopeguard v1.2.0
+   Compiling slab v0.4.12
+   Compiling fallible-iterator v0.3.0
+   Compiling devdock v0.1.0 (<CHECKOUT>\src-tauri)
+   Compiling futures-sink v0.3.34
+   Compiling multiversion_no_op v1.0.0
+   Compiling simdutf8 v0.1.5
+   Compiling log v0.4.35
+   Compiling xxhash-rust v0.8.21
+   Compiling fallible-streaming-iterator v0.1.9
+   Compiling futures-task v0.3.34
+   Compiling core_detect v1.0.0
+   Compiling memchr v2.8.4
+   Compiling futures-util v0.3.34
+   Compiling rusqlite v0.44.0
+   Compiling hyper v1.13.1
+   Compiling tokio-util v0.7.20
+   Compiling ts-rs v12.0.1
+   Compiling windows v0.62.2
+   Compiling async-trait v0.1.92
+   Compiling uuid v1.29.3
+   Compiling hyper-util v0.1.22
+   Compiling http-body-util v0.1.5
+   Compiling once_cell v1.21.4
+   Compiling fastrand v2.5.0
+   Compiling tempfile v3.27.0
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1m 05s
+     Running unittests src\lib.rs (<LAB>/target\debug\deps\devdock_core-c60e828fdd8a4518.exe)
+
+running 68 tests
+test adapters::git::parse::tests::versions_with_vendor_suffixes ... ok
+test adapters::fs::listing::tests::text_is_decoded_without_guessing_binary ... ok
+test adapters::git::parse::tests::worktree_records_keep_flags_and_ignore_unknown_fields ... ok
+test adapters::git::parse::tests::status_of_empty_and_detached_repositories ... ok
+test adapters::git::parse::tests::numstat_handles_binary_and_renames ... ok
+test adapters::git::parse::tests::status_separates_staged_unstaged_and_renames ... ok
+test adapters::git::parse::tests::commit_records_allow_empty_subjects ... ok
+test adapters::git::parse::tests::a_file_dropped_from_the_index_but_kept_on_disk_is_one_path ... ok
+test app::run::tests::the_address_shown_is_one_that_really_answers ... ok
+test adapters::sqlite::migrate::tests::unknown_versions_are_refused_untouched ... ok
+test app::updates::tests::a_slow_reader_sees_a_gap_instead_of_blocking_writers ... ok
+test app::watch::tests::linked_worktrees_follow_the_shared_directory ... ok
+test app::watch::tests::automatic_scans_of_one_root_keep_their_distance ... ok
+test app::watch::tests::only_meaningful_git_files_count ... ok
+test app::watch::tests::a_burst_becomes_one_batch_and_constant_writes_still_surface ... ok
+test domain::location::tests::a_change_of_case_reaches_parents_siblings_and_contents ... ok
+test domain::location::tests::containment_follows_components ... ok
+test adapters::fs::listing::tests::previews_stop_at_the_limit_without_breaking_a_character ... ok
+test app::run::tests::nothing_is_asked_unless_the_port_is_ours ... ok
+test domain::location::tests::verbatim_prefixes_are_removed_without_touching_case ... ok
+test domain::log::tests::a_progress_line_is_replaced_in_place ... ok
+test domain::log::tests::batches_continue_where_the_last_one_ended ... ok
+test domain::log::tests::lines_survive_any_chunk_boundary ... ok
+test adapters::programs::tests::only_existing_programs_are_accepted ... ok
+test domain::log::tests::output_becomes_plain_text ... ok
+test domain::marker::tests::markers_come_from_names_only ... ok
+test domain::log::tests::two_streams_do_not_mix_within_a_line ... ok
+test domain::material::tests::a_shared_prefix_is_never_resolved_automatically ... ok
+test adapters::health::tests::redirects_are_reported_not_followed ... ok
+test domain::material::tests::dates_and_words_are_weak ... ok
+test domain::material::tests::label_round_and_hint_are_extracted ... ok
+test domain::material::tests::project_name_needs_a_boundary ... ok
+test domain::material::tests::several_hints_are_kept_for_the_user ... ok
+test domain::material::tests::titles_come_from_an_obvious_report_only ... ok
+test domain::oid::tests::full_ids_must_be_complete_lowercase_and_real ... ok
+test domain::oid::tests::prefixes_are_normalised_and_reject_options ... ok
+test domain::run::tests::a_port_is_ours_only_when_every_possible_responder_is ... ok
+test domain::run::tests::outcomes_follow_the_kind_of_task ... ok
+test domain::run::tests::readiness_survives_a_blip_but_not_repeated_failures ... ok
+test domain::run::tests::the_most_specific_address_answers ... ok
+test domain::scan::tests::a_reading_is_outdated_only_by_a_later_one_of_the_same_subject ... ok
+test domain::scan::tests::starting_a_new_round_expires_older_ones ... ok
+test domain::task::tests::names_are_short_and_visible ... ok
+test domain::task::tests::a_response_must_match_every_condition ... ok
+test domain::task::tests::the_documented_template_is_accepted_and_kept_as_written ... ok
+test domain::task::tests::stored_content_is_either_usable_or_explained ... ok
+test domain::task::tests::readiness_only_reaches_a_path_on_this_task ... ok
+test domain::task::tests::the_shown_command_keeps_arguments_apart ... ok
+test bindings::typescript_types_match_the_rust_ones ... ok
+test domain::task::tests::unknown_fields_are_not_silently_dropped ... ok
+test domain::task::tests::the_port_is_one_typed_integer ... ok
+test domain::task::tests::programs_and_directories_stay_inside_the_task_directory ... ok
+test adapters::fs::listing::tests::listings_are_bounded_and_do_not_follow_links ... ok
+test adapters::fs::watch::tests::entries_report_additions_renames_and_removals_of_the_first_level ... ok
+test sample::tests::only_folders_created_by_devdock_are_emptied ... ok
+test domain::log::tests::a_flood_is_bounded_and_counted ... ok
+test domain::log::tests::an_endless_line_keeps_only_its_beginning ... ok
+test adapters::sqlite::tests::a_write_ahead_log_left_by_another_version_is_not_merged ... ok
+test adapters::sqlite::tests::known_files_get_the_settings_they_need ... ok
+test adapters::sqlite::migrate::tests::upgrade_keeps_user_data_and_leaves_a_backup ... ok
+test adapters::sqlite::migrate::tests::interrupted_upgrade_can_be_retried_from_the_old_version ... ok
+test adapters::sqlite::tests::files_with_an_unknown_version_are_left_exactly_as_they_were ... ok
+test adapters::health::tests::one_plain_request_is_sent_to_the_loopback_address ... ok
+test adapters::sqlite::migrate::tests::links_the_scanner_could_not_have_written_become_manual ... ok
+test adapters::fs::watch::tests::a_tree_reports_nested_edits_but_not_reads ... ok
+test app::run::tests::any_loopback_address_that_answers_makes_the_service_ready ... ok
+test adapters::health::tests::slow_huge_and_foreign_protocols_end_with_a_reason ... ok
+test app::run::tests::a_wrong_answer_explains_more_than_a_refused_connection ... ok
+
+test result: ok. 68 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 6.03s
+
+     Running unittests src\bin\harbor-demo.rs (<LAB>/target\debug\deps\harbor_demo-d4e42878d5bca4b6.exe)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests\acceptance.rs (<LAB>/target\debug\deps\acceptance-ee13037abac4326b.exe)
+
+running 18 tests
+test g1_sample_never_overwrites_existing_files ... ok
+test g3_unreadable_folders_are_explained ... ok
+test g3_only_folders_marked_hidden_are_skipped ... ok
+test g4_missing_git_keeps_everything_else_working ... ok
+test g4_nothing_runs_before_permission ... ok
+test d1_cancelled_scans_only_touch_what_was_verified ... ok
+test g4_empty_and_detached_repositories_are_distinct ... ok
+test g4_colliding_short_ids_are_left_to_the_user ... ok
+test g2_linked_worktrees_found_first_are_folded_into_one_project ... ok
+test g3_worktrees_outside_the_root_are_only_mentioned ... ok
+test g3_unusual_names_links_and_nesting_are_bounded ... ok
+test m1_reviews_are_rechecked_before_writing ... ok
+test d1_late_results_cannot_replace_newer_ones ... ok
+test g3_worktrees_on_two_drives_stay_in_one_project ... ok
+test g2_clones_with_the_same_remote_stay_separate ... ok
+test g1_sample_leaves_a_real_project_with_the_same_name_alone ... ok
+test d1_failed_writes_are_reported_and_can_be_retried ... ok
+test g1_seven_folder_sample_is_grouped_as_designed ... ok
+
+test result: ok. 18 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 5.40s
+
+     Running tests\command_line.rs (<LAB>/target\debug\deps\command_line-bb3499e3a525f44a.exe)
+
+running 4 tests
+test a_project_in_another_workspace_is_never_picked ... ok
+test the_workspace_itself_can_be_the_project ... ok
+test a_name_shared_by_several_projects_allows_none_of_them ... ok
+test an_exact_place_wins_over_the_same_name_deeper_down ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.13s
+
+     Running tests\daily_use.rs (<LAB>/target\debug\deps\daily_use-d03aa7455c14cffe.exe)
+
+running 15 tests
+test plain_folders_can_be_bookmarked_without_a_version ... ok
+test preferences_survive_a_restart ... ok
+test a_short_id_finds_both_reports ... ok
+test removing_a_workspace_keeps_what_another_one_still_covers ... ok
+test folders_without_a_short_id_can_be_attached_by_hand ... ok
+test details_explain_why_a_folder_matched ... ok
+test previews_stay_inside_registered_folders ... ok
+test a_different_repository_cannot_take_over_a_missing_project ... ok
+test b1_resuming_lists_every_difference_and_changes_nothing ... ok
+test b1_rewritten_and_lost_versions_are_told_apart ... ok
+test moved_projects_keep_their_bookmarks_and_reviews ... ok
+test long_comparisons_are_paged_against_fixed_commits ... ok
+test a_folder_moved_right_after_startup_is_still_noticed ... ok
+test a_folder_put_back_in_place_is_still_followed ... ok
+test changes_on_disk_show_up_without_a_manual_refresh ... ok
+
+test result: ok. 15 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 17.24s
+
+     Running tests\first_slice.rs (<LAB>/target\debug\deps\first_slice-84fceaf784f715a0.exe)
+
+running 1 test
+test choices_stay_independent_across_rescans_restarts_and_worktrees ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.15s
+
+     Running tests\local_changes.rs (<LAB>/target\debug\deps\local_changes-65e6a1f8e08cb307.exe)
+
+running 4 tests
+test a_listing_that_is_still_too_long_is_reported_instead_of_guessed ... ok
+test a_file_taken_out_of_the_index_is_one_entry_that_can_be_found ... ok
+test untracked_files_are_listed_one_by_one ... ok
+test too_many_untracked_files_fall_back_to_their_folder ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.59s
+
+     Running tests\materials.rs (<LAB>/target\debug\deps\materials-4ea1ea305a427f0c.exe)
+
+running 7 tests
+test folders_that_become_worktrees_are_no_longer_suggested ... ok
+test stopping_a_scan_while_matching_leaves_the_rest_as_it_was ... ok
+test folders_that_become_projects_are_no_longer_suggested ... ok
+test adding_a_known_folder_again_keeps_earlier_decisions ... ok
+test only_automatic_suggestions_move_to_a_better_match ... ok
+test materials_added_by_hand_stay_until_the_user_decides_otherwise ... ok
+test one_unreadable_repository_only_affects_its_own_suggestions ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 5.23s
+
+     Running tests\order.rs (<LAB>/target\debug\deps\order-0ac5d2b504951624.exe)
+
+running 6 tests
+test nothing_is_written_after_the_permission_is_withdrawn ... ok
+test a_late_refresh_gives_way_to_a_newer_scan ... ok
+test a_slow_scan_gives_way_to_a_newer_refresh ... ok
+test an_early_listing_does_not_undo_a_newer_worktree ... ok
+test a_late_match_does_not_blank_a_newer_version ... ok
+test a_late_refresh_does_not_undo_a_new_permission ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.97s
+
+     Running tests\process_tree.rs (<LAB>/target\debug\deps\process_tree-81e7480f3a65d4c2.exe)
+
+running 8 tests
+test host ... ignored, 由 a_crash_of_devdock_leaves_nothing_behind 启动
+test a_port_without_listeners_has_none ... ok
+test files_that_are_not_programs_do_not_start ... ok
+test exit_codes_and_output_are_passed_through ... ok
+test a_program_may_ignore_the_request_but_not_the_kill ... ok
+test a_crash_of_devdock_leaves_nothing_behind ... ok
+test stopping_ends_the_whole_tree_and_nothing_else ... ok
+test members_that_outlive_the_first_process_are_still_known ... ok
+
+test result: ok. 7 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 2.34s
+
+     Running tests\read_only.rs (<LAB>/target\debug\deps\read_only-b54db5bea4ff823f.exe)
+
+running 4 tests
+test a_broken_marker_does_not_fall_through_to_the_parent_repository ... ok
+test queries_leave_every_byte_in_place ... ok
+test missing_objects_are_not_downloaded ... ok
+test programs_configured_by_the_repository_do_not_run ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.27s
+
+     Running tests\replaced.rs (<LAB>/target\debug\deps\replaced-19371f163868a641.exe)
+
+running 8 tests
+test every_recorded_location_follows_a_change_of_case ... ok
+test records_bound_to_a_replaced_worktree_are_not_reassigned ... ok
+test a_renamed_repository_takes_its_worktrees_along ... ok
+test changing_only_the_letter_case_keeps_everything_in_place ... ok
+test a_worktree_folder_can_move_between_repositories ... ok
+test a_clone_turned_into_a_worktree_is_merged_after_confirmation ... ok
+test a_repository_with_its_data_elsewhere_has_the_right_worktrees ... ok
+test a_repository_in_place_of_a_worktree_is_its_own_project ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.66s
+
+     Running tests\tasks.rs (<LAB>/target\debug\deps\tasks-9aee9f453f957973.exe)
+
+running 25 tests
+test anything_that_changed_after_the_preview_needs_another_look ... ok
+test b1_a_bookmark_remembers_which_version_of_the_task_it_saw ... ok
+test files_that_cannot_run_leave_a_failed_record ... ok
+test r1_a_double_click_starts_one_instance ... ok
+test templates_are_checked_before_they_are_saved ... ok
+test running_tasks_and_their_workspace_cannot_be_removed ... ok
+test templates_are_suggested_but_never_added ... ok
+test tasks_do_not_take_each_others_ports ... ok
+test r1_a_taken_port_is_explained_and_left_alone ... ok
+test missing_programs_and_unknown_tools_are_told_apart ... ok
+test a_failed_start_does_not_borrow_the_earlier_output ... ok
+test r1_the_same_answer_from_another_program_is_not_ready ... ok
+test r2_unfinished_runs_become_interrupted_and_out_of_reach ... ok
+test b1_a_task_made_before_permission_belongs_to_the_main_worktree ... ok
+test exit_codes_decide_how_a_task_ended ... ok
+test r2_children_end_with_the_task ... ok
+test quitting_saves_results_that_are_still_waiting ... ok
+test r3_a_flood_of_output_is_bounded_and_can_be_stopped ... ok
+test sample_tasks_run_and_meet_on_the_same_port ... ok
+test a_running_service_keeps_the_check_it_started_with ... ok
+test nothing_runs_until_the_preview_is_confirmed ... ok
+test quitting_stops_everything_and_accepts_no_new_runs ... ok
+test an_unresponsive_program_ends_only_after_a_second_decision ... ok
+test a_result_that_cannot_be_saved_yet_is_shown_and_saved_later ... ok
+test a_service_that_only_speaks_ipv6_becomes_ready ... ok
+
+test result: ok. 25 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 12.71s
+
+     Running tests\upgrade.rs (<LAB>/target\debug\deps\upgrade-d3e2c65b7d41b143.exe)
+
+running 2 tests
+test the_workspace_of_a_v1_file_can_be_removed ... ok
+test a_v1_file_with_tasks_nobody_understands_stays_usable ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.20s
+
+     Running tests\workspaces.rs (<LAB>/target\debug\deps\workspaces-5cc00e2e3f687a8a.exe)
+
+running 5 tests
+test nested_workspaces_list_the_same_project_without_copying_it ... ok
+test materials_that_another_workspace_still_covers_are_kept ... ok
+test worktrees_of_a_repository_with_its_data_elsewhere_find_their_project ... ok
+test removal_deletes_exactly_what_the_preview_lists ... ok
+test a_workspace_with_only_worktrees_points_to_their_project ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.10s
+
+   Doc-tests devdock_core
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s

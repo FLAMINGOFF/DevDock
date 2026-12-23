@@ -1,0 +1,10 @@
+
+ RUN  v5.1.2 <LAB>/client/ui
+
+
+ Test Files  2 passed (2)
+      Tests  5 passed (5)
+   Start at  02:14:57
+   Duration  5.99s (environment 46%, tests 20%, setup 12%, import 11%, transform 11%)
+
+补充用例全部通过，共 5 个。

@@ -1,0 +1,478 @@
+
+ RUN  v5.1.2 <LAB>/client/ui
+
+stderr | src/test/extra.ui.test.tsx > 默认选中资料并首次保存后，换标签更新同一书签应保留已有定位
+The tag <search> is unrecognized in this browser. If you meant to render a React component, start its name with an uppercase letter.
+
+ ❯ src/test/extra.ui.test.tsx (3 tests | 3 failed) 11948ms
+   × 默认选中资料并首次保存后，换标签更新同一书签应保留已有定位 747ms
+   × 默认选中任务并首次保存后，换标签更新同一书签应保留已有定位 694ms
+   × 移除预览打开后，迟到的跨工作区书签保存完成，应刷新预览或暂停确认 10506ms
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 3 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  src/test/extra.ui.test.tsx > 默认选中资料并首次保存后，换标签更新同一书签应保留已有定位
+AssertionError: expected { Object (id, projectId, ...) } to match object { materialId: 'review' }
+(6 matching properties omitted from actual)
+
+- Expected
++ Received
+
+  {
+-   "materialId": "review",
++   "materialId": null,
+  }
+
+ ❯ src/test/extra.ui.test.tsx:37:19
+     35|   const updated = await save()
+     36|   expect(updated.id).toBe('new')
+     37|   expect(updated).toMatchObject(initial)
+       |                   ^
+     38| })
+     39|
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/3]⎯
+
+ FAIL  src/test/extra.ui.test.tsx > 默认选中任务并首次保存后，换标签更新同一书签应保留已有定位
+AssertionError: expected { Object (id, projectId, ...) } to match object { taskId: 'demo' }
+(6 matching properties omitted from actual)
+
+- Expected
++ Received
+
+  {
+-   "taskId": "demo",
++   "taskId": null,
+  }
+
+ ❯ src/test/extra.ui.test.tsx:37:19
+     35|   const updated = await save()
+     36|   expect(updated.id).toBe('new')
+     37|   expect(updated).toMatchObject(initial)
+       |                   ^
+     38| })
+     39|
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[2/3]⎯
+
+ FAIL  src/test/extra.ui.test.tsx > 移除预览打开后，迟到的跨工作区书签保存完成，应刷新预览或暂停确认
+AssertionError: expected false to be true // Object.is equality
+
+Ignored nodes: comments, script, style
+<html>
+  <head />
+  <body>
+    <div>
+      <div
+        class="desk"
+      >
+        <header
+          class="head"
+        >
+          <button
+            class="word"
+            type="button"
+          >
+            <svg
+              aria-hidden="true"
+              class="logo"
+              viewBox="0 0 28 28"
+            >
+              <rect
+                height="28"
+                rx="8"
+                width="28"
+              />
+              <path
+                d="m6 10 8-4 8 4-8 4zM6 14l8 4 8-4M6 18l8 4 8-4"
+              />
+            </svg>
+            DevDock
+          </button>
+          <select
+            aria-label="切换项目"
+            class="narrow"
+          >
+            <option
+              value=""
+            >
+              选择项目
+            </option>
+            <option
+              value="harbor"
+            >
+              Harbor
+            </option>
+          </select>
+          <search
+            class="search"
+          >
+            <svg
+              aria-hidden="true"
+              fill="none"
+              stroke="currentColor"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              stroke-width="1.8"
+              viewBox="0 0 24 24"
+            >
+              <path
+                d="m20 20-4.8-4.8M10.5 17a6.5 6.5 0 1 1 0-13 6.5 6.5 0 0 1 0 13Z"
+              />
+            </svg>
+            <input
+              aria-controls="_r_8_"
+              aria-expanded="false"
+              aria-label="搜索"
+              placeholder="搜索项目、分支、提交编号或资料"
+              role="combobox"
+              type="search"
+              value=""
+            />
+          </search>
+          <button
+            aria-label="设置"
+            class="icon-act"
+            title="设置"
+            type="button"
+          >
+            <svg
+              aria-hidden="true"
+              fill="none"
+              stroke="currentColor"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              stroke-width="1.8"
+              viewBox="0 0 24 24"
+            >
+              <path
+                d="M4 7h9m4 0h3M4 17h3m4 0h9M13 7a2 2 0 1 0 4 0 2 2 0 0 0-4 0ZM7 17a2 2 0 1 0 4 0 2 2 0 0 0-4 0Z"
+              />
+            </svg>
+          </button>
+        </header>
+        <div
+          class="layout"
+        >
+          <nav
+            aria-label="项目与书签"
+            class="rail"
+          >
+            <div
+              class="label line"
+            >
+              项目
+              <button
+                aria-label="添加工作区"
+                class="icon-act"
+                title="添加工作区"
+                type="button"
+              >
+                <svg
+                  aria-hidden="true"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  stroke-width="1.8"
+                  viewBox="0 0 24 24"
+                >
+                  <path
+                    d="M12 5v14M5 12h14"
+                  />
+                </svg>
+              </button>
+            </div>
+            <button
+              aria-current="false"
+              class="rail-item"
+              title="D:\\work\\Harbor"
+              type="button"
+            >
+              <svg
+                aria-hidden="true"
+                fill="none"
+                stroke="currentColor"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                stroke-width="1.8"
+                viewBox="0 0 24 24"
+              >
+                <path
+                  d="M6 3v12m12-6c0 6-4 6-8 6M9 18a3 3 0 1 1-6 0 3 3 0 0 1 6 0Zm12-12a3 3 0 1 1-6 0 3 3 0 0 1 6 0Z"
+                />
+              </svg>
+              <span
+                class="grow"
+              >
+                Harbor
+              </span>
+            </button>
+            <div
+              class="rail-group"
+            >
+              <div
+                class="label"
+              >
+                续做书签
+              </div>
+              <button
+                aria-current="false"
+                class="rail-item"
+                type="button"
+              >
+                <svg
+                  aria-hidden="true"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  stroke-width="1.8"
+                  viewBox="0 0 24 24"
+                >
+                  <path
+                    d="M6 21V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v17l-6-4-6 4Z"
+                  />
+                </svg>
+                <span
+                  class="grow"
+                >
+                  <span
+                    class="clip"
+                  >
+                    查看资料
+                  </span>
+                  <span
+                    class="cap"
+                  >
+                    Harbor
+                     ·
+
+                    <time
+                      datetime="2026-12-22T15:16:12.595Z"
+                      title="2026年12月23日 02:16:12"
+                    >
+                      刚刚
+                    </time>
+                  </span>
+                </span>
+              </button>
+            </div>
+            <div
+              class="rail-group"
+            >
+              <div
+                class="label"
+              >
+                工作区
+              </div>
+              <button
+                aria-current="false"
+                class="rail-item"
+                title="D:\\work"
+                type="button"
+              >
+                <svg
+                  aria-hidden="true"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  stroke-width="1.8"
+                  viewBox="0 0 24 24"
+                >
+                  <path
+                    d="m20 20-4.8-4.8M10.5 17a6.5 6.5 0 1 1 0-13 6.5 6.5 0 0 1 0 13Z"
+                  />
+                </svg>
+                <span
+                  class="grow"
+                >
+                  work
+                </span>
+              </button>
+              <button
+                aria-current="true"
+                class="rail-item"
+                title="D:\\reports"
+                type="button"
+              >
+                <svg
+                  aria-hidden="true"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  stroke-width="1.8"
+                  viewBox="0 0 24 24"
+                >
+                  <path
+                    d="m20 20-4.8-4.8M10.5 17a6.5 6.5 0 1 1 0-13 6.5 6.5 0 0 1 0 13Z"
+                  />
+                </svg>
+                <span
+                  class="grow"
+                >
+                  reports
+                </span>
+              </button>
+            </div>
+          </nav>
+          <main>
+            <header>
+              <div
+                class="line"
+              >
+                <h1>
+                  扫描结果
+                </h1>
+                <div
+                  class="bar"
+                >
+                  <button
+                    class="act"
+                    type="button"
+                  >
+                    <svg
+                      aria-hidden="true"
+                      fill="none"
+                      stroke="currentColor"
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                      stroke-width="1.8"
+                      viewBox="0 0 24 24"
+                    >
+                      <path
+                        d="M20 11a8 8 0 0 0-14.3-4L4 9m0-5v5h5M4 13a8 8 0 0 0 14.3 4l1.7-2m0 5v-5h-5"
+                      />
+                    </svg>
+                    重新扫描
+                  </button>
+                  <button
+                    class="act"
+                    type="button"
+                  >
+                    移除工作区…
+                  </button>
+                </div>
+              </div>
+              <p
+                class="cap facts"
+              >
+                <code>
+                  D:\reports
+                </code>
+                <span>
+                  上次完整扫描：
+                  <time
+                    datetime="2026-12-22T15:16:12.595Z"
+                    title="2026年12月23日 02:16:12"
+                  >
+                    刚刚
+                  </time>
+                </span>
+              </p>
+            </header>
+            <p
+              class="empty"
+            >
+              本次启动后还没有扫描这个工作区。
+            </p>
+            <dialog
+              aria-labelledby="_r_a_"
+              open=""
+            >
+              <form
+                class="dialog"
+              >
+                <h2
+                  id="_r_a_"
+                >
+                  移除工作区
+                </h2>
+                <p>
+                  <code>
+                    D:\reports
+                  </code>
+                </p>
+                <p>
+                  DevDock 会删除与它有关的记录：
+                  0
+                   个项目、
+                  0
+                   个任务、
+                  0
+                   个书签、
+                  1
+                   条确认、忽略或手工添加过的资料关联。这些记录不能恢复。
+                </p>
+                <p
+                  class="cap"
+                >
+                  磁盘上的文件不会改动。
+                </p>
+                <div
+                  class="bar end"
+                >
+                  <button
+                    class="act"
+                    type="button"
+                  >
+                    取消
+                  </button>
+                  <button
+                    class="act danger"
+                    type="submit"
+
+                  >
+                    移除
+                  </button>
+                </div>
+              </form>
+            </dialog>
+          </main>
+        </div>
+        <footer
+          class="foot"
+        >
+          <span
+            role="status"
+          />
+          <span>
+            上次扫描：
+            <time
+              datetime="2026-12-22T15:16:12.595Z"
+              title="2026年12月23日 02:16:12"
+            >
+              刚刚
+            </time>
+          </span>
+        </footer>
+      </div>
+    </div>
+  </body>
+</html>
+
+- Expected
++ Received
+
+- true
++ false
+
+ ❯ src/test/extra.ui.test.tsx:76:81
+     74|   await waitFor(() => {
+     75|     const active = dialog.queryByRole('button', { name: '移除' }) as HTM…
+     76|     expect(!active || active.disabled || !!dialog.queryByText(/其他工作区还有…
+       |                                                                                 ^
+     77|   })
+     78| })
+ ❯ runWithExpensiveErrorDiagnosticsDisabled ../node_modules/@testing-library/dom/dist/config.js:47:12
+ ❯ checkCallback ../node_modules/@testing-library/dom/dist/wait-for.js:124:77
+ ❯ Timeout.checkRealTimersCallback ../node_modules/@testing-library/dom/dist/wait-for.js:118:16
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[3/3]⎯
+
+ Test Files  1 failed (1)
+      Tests  3 failed (3)
+   Start at  02:16:09
+   Duration  14.56s (tests 84%, environment 9%, transform 2%, setup 2%, import 2%)
