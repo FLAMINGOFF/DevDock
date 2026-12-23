@@ -4,11 +4,13 @@
 //! 与预览时有任何不同都要求重新核对。凭据只放在内存里。
 
 use std::collections::HashMap;
-use std::net::{Ipv4Addr, TcpListener};
+use std::io;
+use std::net::Ipv4Addr;
 use std::path::PathBuf;
 use std::sync::Arc;
 
 use serde::Serialize;
+use tokio::net::TcpSocket;
 use ts_rs::TS;
 
 use super::access::verify_in_roots;
@@ -461,16 +463,26 @@ impl Runs {
             });
         }
         // 系统可能保留了一段端口，这种占用不会出现在监听列表里。
-        match TcpListener::bind((Ipv4Addr::LOCALHOST, port)) {
-            Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => {
-                Some(Occupant::System)
-            }
-            Err(error) if error.kind() == std::io::ErrorKind::AddrInUse => {
-                Some(Occupant::Program { name: None })
-            }
+        match claim(port).map_err(|error| error.kind()) {
+            Err(io::ErrorKind::PermissionDenied) => Some(Occupant::System),
+            Err(io::ErrorKind::AddrInUse) => Some(Occupant::Program { name: None }),
             _ => None,
         }
     }
+}
+
+/// 试着占用一个端口，丢弃返回值就放开。
+///
+/// 只绑定，不监听。Linux 上，恰好在这时启动的其他进程会把套接字继承一小会儿，监听着的话，随后启动的
+/// 服务就会发现端口被占用。
+fn claim(port: u16) -> io::Result<TcpSocket> {
+    let socket = TcpSocket::new_v4()?;
+    // 只绑定的套接字这样设置之后，不会挡住服务监听。Windows 上它的意思是可以抢占别人的端口，而且那里的
+    // 套接字本来就不会被继承。
+    #[cfg(unix)]
+    socket.set_reuseaddr(true)?;
+    socket.bind((Ipv4Addr::LOCALHOST, port).into())?;
+    Ok(socket)
 }
 
 /// 内容不能识别的任务既不预览也不启动。
@@ -570,5 +582,29 @@ fn hint(code: Option<i32>) -> Option<&'static str> {
         225 => Some("这个文件被 Windows 安全中心拦截。"),
         740 => Some("它需要管理员权限，DevDock 不会提升权限。"),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::net::TcpListener;
+
+    use super::*;
+
+    #[test]
+    fn checking_a_port_finds_a_service_that_listens_on_it() {
+        let service = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let port = service.local_addr().unwrap().port();
+        let refused = claim(port).unwrap_err();
+        assert_eq!(refused.kind(), io::ErrorKind::AddrInUse);
+    }
+
+    /// 套接字被别的进程继承时，相当于检查之后没有放开。
+    #[cfg(unix)]
+    #[test]
+    fn a_check_that_is_not_closed_yet_does_not_block_a_service() {
+        let held = claim(0).unwrap();
+        let port = held.local_addr().unwrap().port();
+        TcpListener::bind((Ipv4Addr::LOCALHOST, port)).unwrap();
     }
 }

@@ -25,6 +25,7 @@ use devdock_core::domain::run::{Health, Outcome, Phase, PortSignal};
 use devdock_core::domain::task::{Program, Ready, TaskKind, TaskSpec};
 use devdock_core::{App, AppResult, ErrorCode, sample};
 use support::*;
+use tokio::net::TcpSocket;
 
 const DEMO: &str = env!("CARGO_BIN_EXE_harbor-demo");
 const PROGRAM: &str = "bin/harbor.exe";
@@ -203,10 +204,18 @@ fn free_port() -> u16 {
     let start = 20_000 + (std::process::id() % 100) as u16 * 100;
     loop {
         let port = start + NEXT.fetch_add(2, Ordering::Relaxed) % 10_000;
-        if TcpListener::bind(("127.0.0.1", port)).is_ok() {
+        if is_free(port) {
             return port;
         }
     }
+}
+
+/// 只绑定，不监听。别的测试恰好在这时启动程序，会把套接字继承一小会儿，监听着就会挡住随后启动的服务。
+fn is_free(port: u16) -> bool {
+    let socket = TcpSocket::new_v4().unwrap();
+    #[cfg(unix)]
+    socket.set_reuseaddr(true).unwrap();
+    socket.bind(([127, 0, 0, 1], port).into()).is_ok()
 }
 
 fn task(kind: TaskKind, args: &[&str]) -> TaskSpec {
