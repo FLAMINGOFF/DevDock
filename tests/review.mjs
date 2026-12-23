@@ -1,5 +1,5 @@
 // 用法：node tests/review.mjs rust | ui
-// 原样运行 PR #1 复审报告附带的 29 个补充用例。
+// 原样运行 PR #1 两轮复审报告附带的 37 个补充用例。
 //
 // 用例和报告放在一起。它们依赖仓库的测试夹具，所以运行时临时放进各自的测试目录，结束后删掉。
 import { spawn } from 'node:child_process'
@@ -8,20 +8,21 @@ import { join, resolve } from 'node:path'
 import { stripVTControlCharacters } from 'node:util'
 
 const root = resolve(import.meta.dirname, '..')
-const review = join(root, 'docs/reviews/pr-1-3603026')
 const windows = process.platform === 'win32'
 
+/** 每一轮报告的目录，以及应当通过的用例数。 */
+const REVIEWS = [
+  // 目录只改大小写的那一个用例只能在 Windows 上运行。
+  { report: 'pr-1-3603026', rust: windows ? 24 : 23, ui: 5 },
+  { report: 'pr-1-233cddc', rust: 5, ui: 3 },
+]
 const SUITES = {
-  rust: {
-    folder: 'src-tauri/tests',
-    // 目录只改大小写的那一个用例只能在 Windows 上运行。
-    expected: windows ? 24 : 23,
-    run: runRust,
-  },
-  ui: { folder: 'ui/src/test', expected: 5, run: runInterface },
+  rust: { folder: 'src-tauri/tests', run: runRust },
+  ui: { folder: 'ui/src/test', run: runInterface },
 }
 
-const suite = SUITES[process.argv[2]]
+const [, , kind] = process.argv
+const suite = SUITES[kind]
 if (!suite) {
   console.error('用法：node tests/review.mjs rust | ui')
   process.exit(2)
@@ -31,16 +32,21 @@ if (!suite) {
 process.on('SIGINT', () => {})
 const placed = []
 try {
-  const names = readdirSync(join(review, suite.folder)).sort()
-  for (const name of names) {
-    const target = join(root, suite.folder, name)
-    if (existsSync(target)) throw new Error(`已有同名文件，没有覆盖它：${target}`)
-    copyFileSync(join(review, suite.folder, name), target)
-    placed.push(target)
+  const names = []
+  for (const { report } of REVIEWS) {
+    const folder = join(root, 'docs/reviews', report, suite.folder)
+    for (const name of readdirSync(folder).sort()) {
+      const target = join(root, suite.folder, name)
+      if (existsSync(target)) throw new Error(`已有同名文件，没有覆盖它：${target}`)
+      copyFileSync(join(folder, name), target)
+      placed.push(target)
+      names.push(name)
+    }
   }
+  const expected = REVIEWS.reduce((total, review) => total + review[kind], 0)
   const passed = await suite.run(names)
-  if (passed !== suite.expected) {
-    throw new Error(`应当通过 ${suite.expected} 个用例，实际通过 ${passed} 个。`)
+  if (passed !== expected) {
+    throw new Error(`应当通过 ${expected} 个用例，实际通过 ${passed} 个。`)
   }
   console.log(`补充用例全部通过，共 ${passed} 个。`)
 } catch (error) {
@@ -67,9 +73,9 @@ async function runRust(names) {
   return [...counts].reduce((total, [, count]) => total + Number(count), 0)
 }
 
-async function runInterface() {
+async function runInterface(names) {
   const vitest = 'node_modules/vitest/vitest.mjs'
-  const output = await run(process.execPath, [vitest, 'run', '--root', 'ui', '.review.test.tsx'])
+  const output = await run(process.execPath, [vitest, 'run', '--root', 'ui', ...names])
   return Number(output.match(/^\s*Tests\s+(\d+) passed \(\d+\)/m)?.[1] ?? 0)
 }
 
