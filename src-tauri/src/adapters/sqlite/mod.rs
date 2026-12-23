@@ -25,7 +25,7 @@ pub use catalog::{
     RepositoryOutcome,
 };
 pub use materials::{FoundMaterial, LinkSeen, ReviewDecision};
-pub use relocate::Relocation;
+pub use relocate::{MovedMaterial, Relocation};
 pub use tasks::{NewRun, TaskEdit};
 
 use crate::domain::scan::{Generation, Reading};

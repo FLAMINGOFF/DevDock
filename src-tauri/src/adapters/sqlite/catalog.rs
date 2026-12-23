@@ -800,6 +800,16 @@ pub(super) fn project(tx: &Transaction<'_>, id: &ProjectId) -> StoreResult<Proje
     .ok_or(StoreError::NotFound("项目"))
 }
 
+/// 这个目录现在是不是登记着项目或工作树。
+pub(super) fn is_occupied(tx: &Transaction<'_>, key: &PathKey) -> StoreResult<bool> {
+    Ok(tx.query_row(
+        "SELECT EXISTS (SELECT 1 FROM projects WHERE path_key = ?1)
+           OR EXISTS (SELECT 1 FROM worktrees WHERE path_key = ?1)",
+        [key.as_str()],
+        |row| row.get(0),
+    )?)
+}
+
 pub(super) fn worktrees(tx: &Transaction<'_>, project: &ProjectId) -> StoreResult<Vec<Worktree>> {
     // 与项目目录相同的主工作树排在最前。
     collect(

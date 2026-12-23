@@ -3,7 +3,7 @@
 use rusqlite::{OptionalExtension, Transaction, params};
 
 use super::catalog::{absorb_card, project, require_one, worktrees};
-use super::{ProjectStore, StoreError, StoreResult};
+use super::{ProjectStore, StoreError, StoreResult, materials};
 use crate::domain::ids::{MaterialId, ProjectId, RootId, WorktreeId};
 use crate::domain::location::PathKey;
 
@@ -18,9 +18,18 @@ pub struct Relocation {
     /// 新位置的公共 Git 目录。普通目录没有。
     pub common_dir: Option<PathKey>,
     /// 随项目一起移动的资料目录。
-    pub materials: Vec<(MaterialId, RootId, PathKey, String)>,
+    pub materials: Vec<MovedMaterial>,
     /// 登记在新位置、会并进来的另一个项目。
     pub merges: Option<ProjectId>,
+}
+
+/// 一份资料的新位置。
+#[derive(Debug, Clone, Hash)]
+pub struct MovedMaterial {
+    pub id: MaterialId,
+    pub root_id: RootId,
+    pub key: PathKey,
+    pub display_path: String,
 }
 
 impl ProjectStore {
@@ -30,30 +39,29 @@ impl ProjectStore {
             // 相关的表互相引用，逐表更新时允许暂时不一致，提交时再检查。
             tx.pragma_update(None, "defer_foreign_keys", true)?;
             relocate_project(tx, &id, &to)?;
-            for (material, root, key, display_path) in &to.materials {
-                relocate_material(tx, material, root, key, display_path)?;
+            for moved in &to.materials {
+                relocate_material(tx, moved)?;
+                // 项目改了名，资料的名称就不再符合它。用户确认过要一起带走，所以算作手工添加的。
+                if to.from.name() != to.key.name() {
+                    keep_as_manual(tx, &id, &moved.id)?;
+                }
             }
             Ok(())
         })
         .await
     }
 
+    /// 用户给 `project` 的一份资料指定了新位置。它从此算作手工添加的，重扫不会因为名称不合规则而收回。
     pub async fn relocate_material(
         &self,
-        id: &MaterialId,
-        root: &RootId,
-        key: &PathKey,
-        display_path: &str,
+        project: &ProjectId,
+        to: MovedMaterial,
     ) -> StoreResult<()> {
-        let (id, root, key, display_path) = (
-            id.clone(),
-            root.clone(),
-            key.clone(),
-            display_path.to_owned(),
-        );
+        let project = project.clone();
         self.write(move |tx| {
             tx.pragma_update(None, "defer_foreign_keys", true)?;
-            relocate_material(tx, &id, &root, &key, &display_path)
+            relocate_material(tx, &to)?;
+            keep_as_manual(tx, &project, &to.id)
         })
         .await
     }
@@ -117,7 +125,8 @@ fn relocate_project(tx: &Transaction<'_>, id: &ProjectId, to: &Relocation) -> St
             params![main.as_str(), to.key.as_str(), to.display_path],
         )?;
     }
-    Ok(())
+    // 这里现在是项目，之前给别的项目提过的资料建议不再成立。
+    materials::withdraw(tx, &to.key, None)
 }
 
 /// 把 `other` 的工作树和资料关联并入 `into`。仓库登记以 `into` 的为准，它没有时沿用 `other` 的。
@@ -197,22 +206,29 @@ pub(super) fn absorb_repository(
     Ok(())
 }
 
-fn relocate_material(
+fn keep_as_manual(
     tx: &Transaction<'_>,
-    id: &MaterialId,
-    root: &RootId,
-    key: &PathKey,
-    display_path: &str,
+    project: &ProjectId,
+    material: &MaterialId,
 ) -> StoreResult<()> {
+    tx.execute(
+        "UPDATE material_links SET manual = 1 WHERE project_id = ?1 AND material_id = ?2",
+        [project.as_str(), material.as_str()],
+    )?;
+    Ok(())
+}
+
+fn relocate_material(tx: &Transaction<'_>, to: &MovedMaterial) -> StoreResult<()> {
+    let id = to.id.as_str();
     let other: Option<String> = tx
         .query_row(
             "SELECT id FROM materials WHERE path_key = ?1 AND id <> ?2",
-            [key.as_str(), id.as_str()],
+            [to.key.as_str(), id],
             |row| row.get(0),
         )
         .optional()?;
     if let Some(other) = other {
-        let ids = [other.as_str(), id.as_str()];
+        let ids = [other.as_str(), id];
         for statement in [
             // 两边都和同一个项目有关联时只留一条，先把另一条的信息补过来。
             "UPDATE material_links AS own SET manual = max(own.manual, other.manual),
@@ -233,7 +249,7 @@ fn relocate_material(
     }
     let changed = tx.execute(
         "UPDATE materials SET root_id = ?2, path_key = ?3, display_path = ?4 WHERE id = ?1",
-        params![id.as_str(), root.as_str(), key.as_str(), display_path],
+        params![id, to.root_id.as_str(), to.key.as_str(), to.display_path],
     )?;
     require_one(changed, "资料")
 }

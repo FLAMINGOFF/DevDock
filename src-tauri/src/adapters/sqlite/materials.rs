@@ -9,7 +9,7 @@ use ts_rs::TS;
 
 use super::catalog::{self, collect, oid, unknown_value};
 use super::{ProjectStore, ScanWriter, StoreError, StoreResult};
-use crate::domain::catalog::{GitAccess, MaterialLink};
+use crate::domain::catalog::{GitAccess, MaterialLink, Project};
 use crate::domain::ids::{MaterialId, ProjectId, RootId};
 use crate::domain::location::PathKey;
 use crate::domain::material::LinkState;
@@ -79,6 +79,16 @@ impl ProjectStore {
     ) -> StoreResult<MaterialLink> {
         let project = project.clone();
         self.write(move |tx| {
+            let is_root: bool = tx.query_row(
+                "SELECT EXISTS (SELECT 1 FROM roots WHERE path_key = ?1)",
+                [item.key.as_str()],
+                |row| row.get(0),
+            )?;
+            if is_root || catalog::is_occupied(tx, &item.key)? {
+                return Err(StoreError::Conflict(
+                    "这个目录已经是工作区、项目或工作树，不能再作为资料。",
+                ));
+            }
             insert_material(tx, &item)?;
             let state = match item.oid {
                 Some(_) => LinkState::Confirmed,
@@ -145,35 +155,36 @@ impl ProjectStore {
 }
 
 impl ScanWriter<'_> {
-    /// 写入一个项目本轮的全部候选。`checked` 是本轮实际检查过的目录。
+    /// 写入一个项目本轮的全部候选。`checked` 是本轮实际检查过的目录，`found` 是其中构成候选的。
     ///
     /// 检查过但不再构成候选的旧建议会被收回，见 [`withdraw`]。没检查到的目录不动。
     ///
-    /// 资料已经按更晚的读取更新过时，什么也不写。匹配期间项目被移除、并入别的项目，或者收回了
-    /// 许可时也一样。
+    /// 匹配要查询 Git，期间登记的内容可能已经变了，所以这里按现在的情况再核对一遍。资料已经按更晚的
+    /// 读取更新过，或者项目被移除、并入别的项目、换了位置、收回了许可时，什么也不写。
     pub async fn apply_materials(
         &self,
-        project: &ProjectId,
+        project: &Project,
         checked: Vec<PathKey>,
         found: Vec<FoundMaterial>,
     ) -> StoreResult<()> {
-        let project = project.clone();
+        let (project, place) = (project.id.clone(), project.key.clone());
         self.write(move |tx, reading| {
             let subject = Subject::Materials(project.clone());
             if reading.is_outdated(std::slice::from_ref(&subject)) {
                 return Ok(());
             }
             match catalog::project(tx, &project) {
-                Ok(current) if current.git_access == GitAccess::Allowed => {}
+                Ok(now) if now.git_access == GitAccess::Allowed && now.key == place => {}
                 Ok(_) | Err(StoreError::NotFound(_)) => return Ok(()),
                 Err(error) => return Err(error),
             }
-            for item in &found {
-                upsert_candidate(tx, &project, item)?;
-            }
             for key in checked {
-                if !found.iter().any(|item| item.key == key) {
-                    withdraw(tx, &key, Some(&project))?;
+                match found.iter().find(|item| item.key == key) {
+                    // 刚刚登记成项目或工作树的目录不再是资料。
+                    Some(item) if !catalog::is_occupied(tx, &key)? => {
+                        upsert_candidate(tx, &project, item)?;
+                    }
+                    _ => withdraw(tx, &key, Some(&project))?,
                 }
             }
             reading.record([subject]);
@@ -231,11 +242,21 @@ fn insert_material(tx: &Transaction<'_>, item: &FoundMaterial) -> StoreResult<()
 }
 
 /// 手工添加、还没有确认的资料也会补上解析结果。解析不到时保留它原来的版本。
+///
+/// 目录所在的工作区已经移除时不写。仍有别的工作区包含它的话，由下一次扫描或刷新找到。
 fn upsert_candidate(
     tx: &Transaction<'_>,
     project: &ProjectId,
     item: &FoundMaterial,
 ) -> StoreResult<()> {
+    let in_scope: bool = tx.query_row(
+        "SELECT EXISTS (SELECT 1 FROM roots WHERE id = ?1)",
+        [item.root_id.as_str()],
+        |row| row.get(0),
+    )?;
+    if !in_scope {
+        return Ok(());
+    }
     insert_material(tx, item)?;
     tx.execute(
         "INSERT INTO material_links (material_id, project_id, rev_hint, full_oid)

@@ -11,7 +11,7 @@ use devdock_core::app::{BookmarkDraft, Completeness, MaterialView, RegisteredAs}
 use devdock_core::domain::ids::{MaterialId, ProjectId, RootId};
 use devdock_core::domain::material::LinkState;
 use devdock_core::domain::oid::Oid;
-use devdock_core::{App, ErrorCode};
+use devdock_core::{App, AppResult, ErrorCode};
 use support::*;
 
 const CANDIDATE: LinkState = LinkState::Candidate;
@@ -296,6 +296,153 @@ async fn folders_that_become_projects_are_no_longer_suggested() {
     app.edit_project(&itself.project_id, hide).await.unwrap();
     let manual = view(&app, &project, &manual.folder).await;
     assert_eq!(manual.registered, None);
+}
+
+/// 刷新 App，在解析第一个短号之后停住。
+async fn held_matching(
+    app: &Arc<App>,
+    git: &RecordingGit,
+    project: &ProjectId,
+) -> tokio::task::JoinHandle<AppResult<ProjectId>> {
+    git.hold_next_lookup.store(true, Ordering::SeqCst);
+    let (app, project) = (Arc::clone(app), project.clone());
+    let late = tokio::spawn(async move { app.refresh_project(&project).await });
+    git.until_held().await;
+    late
+}
+
+#[tokio::test]
+async fn a_late_match_does_not_suggest_what_was_registered_meanwhile() {
+    let bench = Bench::new();
+    let head = bench.repo("App").commit("一", &[("a.txt", "1\n")]);
+    let other = bench.repo("别处/Other");
+    other.commit("另一个", &[("b.txt", "1\n")]);
+    let names = ["项目", "工作树", "手工", "照旧"];
+    let [project_dir, tree_dir, manual, usual] =
+        names.map(|label| format!("App-{label}-{}", short(&head)));
+    for name in [&project_dir, &tree_dir, &manual, &usual] {
+        bench.folder(name, &[]);
+    }
+    let git = RecordingGit::new();
+    let app = Arc::new(bench.open_with(git.clone()));
+    let (root, project) = scan_allowing(&app, &bench.work(), "App").await;
+    let project = project.id;
+    let other_id = allow(&app, "Other").await;
+    attach(&app, &project, &root, &manual).await;
+    assert_eq!(listed(&app, &project).await.len(), 4);
+
+    // 匹配途中，一个目录登记成了项目，另一个成了别的仓库的工作树。
+    let late = held_matching(&app, &git, &project).await;
+    app.register_folder(&root, &project_dir).await.unwrap();
+    app.register_folder(&root, &manual).await.unwrap();
+    other.detached_worktree(&bench.work().join(&tree_dir));
+    app.refresh_project(&other_id).await.unwrap();
+    assert_eq!(app.worktrees(&other_id).await.unwrap().len(), 2);
+    let now = [
+        (manual.clone(), CANDIDATE, true),
+        (usual.clone(), CANDIDATE, false),
+    ];
+    assert_eq!(listed(&app, &project).await, now);
+    git.release.notify_one();
+    late.await.unwrap().unwrap();
+    assert_eq!(listed(&app, &project).await, now);
+}
+
+#[tokio::test]
+async fn a_late_match_survives_the_removal_of_an_inner_workspace() {
+    let bench = Bench::new();
+    let head = bench.repo("客户/App").commit("一", &[("a.txt", "1\n")]);
+    let names = ["一", "二"].map(|label| format!("App-{label}-{}", short(&head)));
+    let folder = |name: &str| bench.folder(&format!("客户/{name}"), &["报告.md"]);
+    let suggested = names.clone().map(|name| (name, CANDIDATE, false));
+    let [first, second] = &names;
+    folder(first);
+    let git = RecordingGit::new();
+    let app = Arc::new(bench.open_with(git.clone()));
+    let (_, project) = scan_allowing(&app, &bench.work(), "App").await;
+    let project = project.id;
+    let inner = add_root(&app, &bench.work().join("客户")).await;
+
+    // 新出现的资料归里层的工作区管。查询途中它被移除，已有的建议由外层的接着管。
+    folder(second);
+    let late = held_matching(&app, &git, &project).await;
+    app.remove_root(&inner).await.unwrap();
+    git.release.notify_one();
+    late.await.unwrap().unwrap();
+    assert_eq!(listed(&app, &project).await, suggested[..1]);
+    app.refresh_project(&project).await.unwrap();
+    assert_eq!(listed(&app, &project).await, suggested);
+}
+
+#[tokio::test]
+async fn a_place_chosen_by_hand_is_not_taken_back() {
+    let bench = Bench::new();
+    let head = bench.repo("客户/App").commit("一", &[("a.txt", "1\n")]);
+    let names = ["一", "二"].map(|label| format!("App-{label}-{}", short(&head)));
+    let at = |name: &str| bench.work().join("客户").join(name);
+    for name in &names {
+        bench.folder(&format!("客户/{name}"), &["报告.md"]);
+    }
+    let app = bench.open();
+    let (root, project) = scan_allowing(&app, &bench.work(), "App").await;
+    let project = project.id;
+    let [first, second] = &names;
+    let oid = Some(head.clone());
+    let settled = async |expected: &[(&str, bool)], label: &str| {
+        for _ in 0..2 {
+            scan(&app, &root).await;
+            app.refresh_project(&project).await.unwrap();
+        }
+        let links = app.materials(&project).await.unwrap();
+        let links: Vec<_> = links
+            .iter()
+            .map(|link| (link.key.name(), link.manual, &link.oid, link.state))
+            .collect();
+        let expected: Vec<_> = expected
+            .iter()
+            .map(|(name, manual)| (*name, *manual, &oid, CANDIDATE))
+            .collect();
+        assert_eq!(links, expected, "{label}");
+    };
+
+    // 建议的目录改了名，用户指出新的位置。新名称里没有线索，重扫也不能把它收回。
+    std::fs::rename(at(first), at("评审资料")).unwrap();
+    let moved = material(&app, &project, first).await.material_id;
+    app.relocate_material(&project, &moved, &root, "客户/评审资料")
+        .await
+        .unwrap();
+    settled(&[(second, false), ("评审资料", true)], "资料改名").await;
+
+    // 整个上级目录搬走，项目也改了名。预览里说会一起改绑的，之后都还在。
+    std::fs::rename(bench.work().join("客户"), bench.work().join("归档")).unwrap();
+    let new = bench.work().join("归档/Harbor");
+    std::fs::rename(bench.work().join("归档/App"), new).unwrap();
+    let preview = app.preview_relocation(&project, &root, "归档/Harbor");
+    let preview = preview.await.unwrap();
+    assert_eq!((preview.same_name, preview.materials), (false, 2));
+    app.confirm_relocation(&project, &root, "归档/Harbor", preview.seen)
+        .await
+        .unwrap();
+    settled(&[(second, true), ("评审资料", true)], "项目改名").await;
+}
+
+#[tokio::test]
+async fn a_moved_project_is_not_suggested_as_material() {
+    let bench = Bench::new();
+    let head = bench.repo("App").commit("一", &[("a.txt", "1\n")]);
+    let name = format!("App-review-{}", short(&head));
+    bench.folder("笔记", &["想法.md"]);
+    let app = bench.open();
+    let (root, project) = scan_allowing(&app, &bench.work(), "App").await;
+    let notes = app.register_folder(&root, "笔记").await.unwrap().id;
+    // 笔记搬走之前，新位置只是一个像资料的普通目录。
+    bench.folder(&name, &["想法.md"]);
+    scan(&app, &root).await;
+    let suggested = [(name.clone(), CANDIDATE, false)];
+    assert_eq!(listed(&app, &project.id).await, suggested);
+    std::fs::remove_dir_all(bench.work().join("笔记")).unwrap();
+    app.relocate_project(&notes, &root, &name).await.unwrap();
+    assert_eq!(listed(&app, &project.id).await, []);
 }
 
 #[tokio::test]

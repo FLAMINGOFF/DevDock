@@ -15,7 +15,7 @@ use super::{App, blocking};
 use crate::adapters::fs::discover::{FoundFolder, sibling_folders};
 use crate::adapters::fs::listing::FolderEntry;
 use crate::adapters::git::{CommitInfo, GitResult};
-use crate::adapters::sqlite::{FoundMaterial, LinkSeen, ReviewDecision};
+use crate::adapters::sqlite::{FoundMaterial, LinkSeen, MovedMaterial, ReviewDecision};
 use crate::domain::catalog::{GitAccess, MaterialLink, Project, containing};
 use crate::domain::ids::{MaterialId, ProjectId, RootId};
 use crate::domain::location::PathKey;
@@ -132,13 +132,6 @@ impl App {
             self.require_commit(&scope.dir, oid).await?;
         }
         let (root, key) = self.locate_place(root, rel).await?;
-        let catalog = self.store.catalog().await?;
-        let is_root = catalog.roots.iter().any(|root| root.key == key);
-        if is_root || catalog.occupant(&key).is_some() {
-            return Err(AppError::invalid(
-                "这个目录已经是工作区、项目或工作树，不能再作为资料。",
-            ));
-        }
         let name = self.store.project(project).await?.key.name().to_owned();
         let hint = parse_folder_name(&name, key.name()).map(|evidence| evidence.hint.text());
         let item = FoundMaterial {
@@ -170,10 +163,13 @@ impl App {
         if verify_in_roots(&roots, &link.key).await.is_ok() {
             return Err(AppError::invalid("原来的目录还在，不需要重新定位。"));
         }
-        let display_path = display_under(&root, &key);
-        self.store
-            .relocate_material(material, &root.id, &key, &display_path)
-            .await?;
+        let moved = MovedMaterial {
+            id: material.clone(),
+            display_path: display_under(&root, &key),
+            root_id: root.id,
+            key,
+        };
+        self.store.relocate_material(project, moved).await?;
         let _ = self.index_project(project).await;
         self.updates.publish(Change::Catalog);
         self.updates.publish(Change::Project {
@@ -302,7 +298,7 @@ impl App {
         for Neighbour { project, .. } in readable {
             let items = found.remove(&project.id).unwrap_or_default();
             writer
-                .apply_materials(&project.id, checked.clone(), items)
+                .apply_materials(project, checked.clone(), items)
                 .await?;
         }
         Ok(resolver.failed)

@@ -110,7 +110,7 @@ pub struct MaterialLink {
     pub hint: String,
     pub oid: Option<Oid>,
     pub state: LinkState,
-    /// 由用户手工添加。重扫不会收回它。
+    /// 由用户手工添加，或者由用户指定过位置。重扫不会收回它。
     pub manual: bool,
 }
 

@@ -75,7 +75,7 @@ pub struct MaterialView {
     pub files: usize,
     /// 第一层文件中最近的修改时间。
     pub modified_ms: Option<i64>,
-    /// 由用户手工添加，不是扫描给出的建议。
+    /// 由用户手工添加，或者由用户指定过位置。其余的是扫描给出的建议。
     pub manual: bool,
     /// 目录后来登记成了项目或工作树。关联仍然有效，但需要用户复核。
     pub registered: Option<RegisteredAs>,

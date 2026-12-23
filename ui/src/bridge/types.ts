@@ -291,7 +291,7 @@ hint: string, oid: Oid | null, state: LinkState, presence: Presence, files: numb
  */
 modifiedMs: number | null,
 /**
- * 由用户手工添加，不是扫描给出的建议。
+ * 由用户手工添加，或者由用户指定过位置。其余的是扫描给出的建议。
  */
 manual: boolean,
 /**

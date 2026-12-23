@@ -11,10 +11,10 @@ use super::roots::Place;
 use super::updates::Change;
 use super::{App, blocking};
 use crate::adapters::fs::{self, Presence};
-use crate::adapters::sqlite::{Relocation, StoreError};
+use crate::adapters::sqlite::{MovedMaterial, Relocation, StoreError};
 use crate::domain::catalog::{Catalog, GitAccess, Project, Root, containing};
 use crate::domain::fingerprint::Fingerprint;
-use crate::domain::ids::{MaterialId, ProjectId, RootId};
+use crate::domain::ids::{ProjectId, RootId};
 use crate::domain::location::PathKey;
 use crate::domain::marker::Marker;
 use crate::error::{AppError, AppResult, ErrorCode};
@@ -42,8 +42,6 @@ pub struct KnownCommits {
     pub known: usize,
     pub total: usize,
 }
-
-type MovedMaterial = (MaterialId, RootId, PathKey, String);
 
 struct Checked {
     preview: RelocationPreview,
@@ -239,13 +237,11 @@ async fn moved_materials(
                     let moved = new_parent.child(old.name());
                     let root = containing(&roots, &moved)?;
                     let gone = presence_in(&roots, &old) != Presence::Present;
-                    (gone && fs::verify(&root.key, &moved).is_ok()).then(|| {
-                        (
-                            id,
-                            root.id.clone(),
-                            moved.clone(),
-                            display_under(root, &moved),
-                        )
+                    (gone && fs::verify(&root.key, &moved).is_ok()).then(|| MovedMaterial {
+                        id,
+                        root_id: root.id.clone(),
+                        display_path: display_under(root, &moved),
+                        key: moved,
                     })
                 })
                 .collect(),
