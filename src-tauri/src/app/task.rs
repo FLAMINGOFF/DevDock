@@ -180,6 +180,8 @@ impl App {
             })
             .await?;
         self.tasks_changed(&task.project_id);
+        // 引用它的书签显示任务现在的名称。
+        self.updates.publish(Change::Catalog);
         Ok(task.id)
     }
 

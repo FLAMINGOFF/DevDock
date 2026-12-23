@@ -4,9 +4,10 @@ mod support;
 
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
+use std::time::Duration;
 
 use devdock_core::adapters::fs::Presence;
-use devdock_core::app::{BookmarkDraft, BookmarkView, TaskDraft, TaskSeen, VersionCheck};
+use devdock_core::app::{BookmarkDraft, BookmarkView, Change, TaskDraft, TaskSeen, VersionCheck};
 use devdock_core::domain::ids::{ProjectId, TaskId, WorktreeId};
 use devdock_core::domain::oid::Oid;
 use devdock_core::domain::task::{Program, TaskKind, TaskSpec};
@@ -193,6 +194,39 @@ async fn what_cannot_be_read_right_now_stays_as_it_was_saved() {
     let after = app.save_bookmark(moved).await.unwrap();
     assert_eq!((after.head, after.task_id), (None, None));
     assert_eq!(after.material_id, saved.mark.material_id);
+}
+
+/// 书签上写的是任务现在的名称，所以改名之后书签列表也要重新读取。
+#[tokio::test]
+async fn renaming_a_task_is_announced_to_the_bookmarks_that_show_it() {
+    let saved = Saved::new().await;
+    let Saved {
+        app, project, mark, ..
+    } = &saved;
+    let board = app.task_board(project).await.unwrap();
+    let task = &board.tasks[0];
+    assert_eq!(mark.task.as_deref(), Some(&task.name[..]));
+    let mut updates = app.subscribe();
+    let renamed = TaskDraft {
+        seen: Some(TaskSeen {
+            id: task.id.clone(),
+            revision: task.revision,
+        }),
+        project_id: project.clone(),
+        worktree_id: task.worktree_id.clone(),
+        name: "全部测试".into(),
+        spec: task.spec.clone().unwrap(),
+    };
+    app.save_task(renamed).await.unwrap();
+    let mut told = Vec::new();
+    while let Ok(update) = tokio::time::timeout(Duration::from_millis(100), updates.next()).await {
+        told.push(update.unwrap().change);
+    }
+    assert!(told.contains(&Change::Catalog), "{told:?}");
+    let marks = app.overview().await.unwrap().bookmarks;
+    assert_eq!(marks[0].task.as_deref(), Some("全部测试"));
+    // 名称不属于书签保存的内容，正在进行的更新不受影响。
+    assert_eq!(marks[0].seen, mark.seen);
 }
 
 #[tokio::test]
