@@ -269,6 +269,18 @@ async fn a_removal_confirmed_from_an_outdated_preview_deletes_nothing() {
         app.save_task(draft).await.unwrap()
     })
     .await;
+    let edit = ProjectEdit {
+        name: Some("港口".into()),
+        ..ProjectEdit::default()
+    };
+    outdated(&bench, &app, &work, "改了显示名", async {
+        app.edit_project(project, edit).await.unwrap()
+    })
+    .await;
+    outdated(&bench, &app, &work, "收回许可", async {
+        app.set_git_access(project, false).await.unwrap()
+    })
+    .await;
     outdated(&bench, &app, &work, "新项目", async {
         bench.folder("新来的", &["go.mod"]);
         scan(&app, &work).await

@@ -1,6 +1,6 @@
 //! 已登记对象：扫描根、项目、工作树、资料关联和书签。
 
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -22,7 +22,7 @@ pub struct Root {
 }
 
 /// 是否允许运行只读 Git 查询。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
 #[serde(rename_all = "lowercase")]
 pub enum GitAccess {
     Ask,
@@ -63,6 +63,17 @@ pub struct Project {
     pub markers: Vec<Marker>,
     pub git_access: GitAccess,
     pub hidden: bool,
+}
+
+impl Project {
+    fn settings(&self) -> ProjectSettings<'_> {
+        ProjectSettings {
+            name: &self.name,
+            pinned: self.pinned,
+            hidden: self.hidden,
+            git_access: self.git_access,
+        }
+    }
 }
 
 /// 目录里的 `.git` 说明它现在属于哪个仓库。不运行 Git 就能得到。
@@ -196,7 +207,7 @@ impl Removal {
 /// 得到的内容不算，例如没有处理过的资料建议。
 #[derive(Debug, PartialEq, Eq, Hash)]
 pub struct Losses<'a> {
-    pub projects: BTreeSet<&'a ProjectId>,
+    pub projects: BTreeMap<&'a ProjectId, ProjectSettings<'a>>,
     /// 任务和它现在的版本。
     pub tasks: BTreeMap<&'a TaskId, u32>,
     pub bookmarks: BTreeMap<&'a BookmarkId, &'a Bookmark>,
@@ -204,6 +215,15 @@ pub struct Losses<'a> {
     pub reviews: BTreeMap<(&'a ProjectId, &'a MaterialId), (LinkState, bool, Option<&'a Oid>)>,
     /// 会保留下来、但不再带着资料和文件的书签。
     pub detached: BTreeMap<&'a BookmarkId, &'a Bookmark>,
+}
+
+/// 用户在项目上做过的设置。
+#[derive(Debug, PartialEq, Eq, Hash)]
+pub struct ProjectSettings<'a> {
+    pub name: &'a str,
+    pub pinned: bool,
+    pub hidden: bool,
+    pub git_access: GitAccess,
 }
 
 /// 某一时刻的全部登记内容，各部分来自同一个事务。
@@ -254,11 +274,11 @@ impl Catalog {
     /// `removal` 会让用户失去哪些记录。
     pub fn losses(&self, removal: &Removal) -> Losses<'_> {
         let gone = |project: &ProjectId| removal.projects.contains(project);
-        let projects = self.projects.iter().map(|item| &item.id);
+        let projects = self.projects.iter().filter(|item| gone(&item.id));
         let tasks = self.tasks.iter().filter(|item| gone(&item.project_id));
         let (bookmarks, links) = (self.bookmarks.iter(), self.links.iter());
         Losses {
-            projects: projects.filter(|id| gone(id)).collect(),
+            projects: projects.map(|item| (&item.id, item.settings())).collect(),
             tasks: tasks.map(|item| (&item.id, item.revision)).collect(),
             bookmarks: bookmarks
                 .clone()
