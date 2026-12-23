@@ -1,6 +1,6 @@
 import { act, screen, waitFor, within } from '@testing-library/react'
 import type { UserEvent } from '@testing-library/user-event'
-import { expect, test } from 'vitest'
+import { expect, onTestFinished, test, vi } from 'vitest'
 import type {
   BookmarkDraft,
   MaterialCheck,
@@ -236,6 +236,38 @@ test('重新打开之后从书签恢复，直接再保存不会丢掉资料、�
     file: '报告.md',
     taskId: 'demo',
   })
+})
+
+test('系统时间往回调之后，再打开书签仍然重新核对', async () => {
+  const other = bookmark({ id: 'other', note: '另一件事' })
+  const desk = new Desk()
+  const user = await resume(desk, plan())
+  desk.overview = overview({ projects: [card()], bookmarks: [bookmark(), other] })
+  await desk.tell({ kind: 'catalog' })
+  const checked = () => desk.got('preview_resume').length
+  const rail = within(screen.getByRole('navigation', { name: '项目与书签' }))
+  const show = async (note: string, version: VersionCheck) => {
+    desk.on('preview_resume', ({ bookmarkId }) =>
+      plan({ bookmark: bookmarkId === 'other' ? other : bookmark(), version }),
+    )
+    const before = checked()
+    await user.click(await rail.findByRole('button', { name: new RegExp(`^${note}`) }))
+    await screen.findByRole('heading', { name: note, level: 1 })
+    await waitFor(() => expect(checked()).toBe(before + 1))
+  }
+  const same: VersionCheck = { kind: 'same', commit: commit('b', '修复重连') }
+  await show('另一件事', same)
+  await user.click(screen.getByRole('button', { name: '回到这个位置' }))
+  await screen.findByRole('heading', { name: 'Harbor', level: 1 })
+
+  const now = Date.now()
+  const clock = vi.spyOn(Date, 'now').mockImplementation(() => now - 60 * 60 * 1000)
+  onTestFinished(() => clock.mockRestore())
+  // 从别的页面回来，以及直接换到另一个书签。
+  for (const note of ['另一件事', '核对重启']) {
+    await show(note, { kind: 'lost', oid: oid('b'), current: null })
+    await waitFor(() => expect(state('代码版本')).toHaveTextContent('找不到原来的提交'))
+  }
 })
 
 /** 一个带着资料、文件和任务的书签，和不同于它的页面默认项。 */

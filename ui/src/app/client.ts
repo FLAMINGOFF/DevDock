@@ -11,7 +11,14 @@ declare module '@tanstack/react-query' {
 export function createClient(): QueryClient {
   return new QueryClient({
     defaultOptions: {
-      queries: { networkMode: 'always', retry: false, refetchOnWindowFocus: false },
+      queries: {
+        networkMode: 'always',
+        retry: false,
+        refetchOnWindowFocus: false,
+        // 每次打开页面都重新读取。默认值 0 本来也是这个意思，但它要和系统时间比较：时间往回调过之后，
+        // 之前读到的内容会一直算作新的。
+        staleTime: Number.NEGATIVE_INFINITY,
+      },
       mutations: { networkMode: 'always' },
     },
   })
