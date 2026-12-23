@@ -21,7 +21,7 @@ const FOLDER: [Tab, ...Tab[]] = ['files', 'tasks']
 /** 还没有许可读取的仓库，能用的只有任务。 */
 const LOCKED: [Tab, ...Tab[]] = ['tasks']
 
-function readable({ project }: ProjectView): boolean {
+export function readable({ project }: ProjectView): boolean {
   return project.markers.includes('git') && project.gitAccess === 'allowed'
 }
 

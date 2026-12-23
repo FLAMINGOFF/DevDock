@@ -1,5 +1,5 @@
 import { useMutation } from '@tanstack/react-query'
-import { useId, useState } from 'react'
+import { type ReactNode, useId, useState } from 'react'
 import { type ProjectPlace, useNavigation } from '../../app/navigation'
 import { useNotice } from '../../app/notice'
 import { useOverview, useSpace, useTasks } from '../../bridge/space'
@@ -9,7 +9,7 @@ import { Dialog } from '../../components/Dialog'
 import { shortOid } from '../../components/format'
 import { Problem } from '../../components/Problem'
 import { currentMaterial, currentTab } from '../projects/selection'
-import { materialChoices, stays, taskChoices, treeToSave } from './keep'
+import { currentHead, folderChoices, materialChoices, stays, taskChoices } from './keep'
 import { titleOf } from './title'
 
 const LONGEST_NOTE = 500
@@ -44,16 +44,22 @@ export function BookmarkDialog({ view, tree, place, onClose }: Props) {
     () => existing.find(bookmark => bookmark.id === place.bookmarkId)?.id ?? '',
   )
   const target = existing.find(bookmark => bookmark.id === id)
-  /** 以下三项在用户动过之前都没有值，跟随要更新的书签。选择为空表示明确不要。 */
+  /** 以下几项在用户动过之前都没有值，跟随要更新的书签。选择为空表示明确不要。 */
   const [written, write] = useState<string>()
+  const [folderKey, chooseFolder] = useState<string | null>()
   const [materialKey, chooseMaterial] = useState<string | null>()
   const [taskKey, chooseTask] = useState<string | null>()
   const note = written ?? target?.note ?? ''
   const retarget = (next: string) => {
     setId(next)
+    chooseFolder(undefined)
     chooseMaterial(undefined)
     chooseTask(undefined)
   }
+
+  const folders = folderChoices(view, tree, place, target)
+  const folder = folders.options.find(option => option.key === folderKey) ?? folders.usual
+  const moved = target !== undefined && !stays(view, folder.tree, target)
 
   const tab = currentTab(view, place)
   // 打开时就定下来。资料列表随后重新排序，也不会换成另一份。
@@ -64,10 +70,8 @@ export function BookmarkDialog({ view, tree, place, onClose }: Props) {
   const material = chosenFrom(materials.options, materials.usual, materialKey)
 
   const board = useTasks(view.project.id)
-  const tasks = taskChoices(view, tree, place, target, board.data?.tasks)
+  const tasks = taskChoices(view, tree, folder.tree, place, target, board.data?.tasks)
   const task = chosenFrom(tasks.options, tasks.usual, taskKey)
-  const directory = treeToSave(view, tree, place, target)
-  const moved = target !== undefined && !stays(view, directory, target)
   // 读到任务之前，还说不清页面上显示的是哪一个，也说不清书签原有的那个是不是绑定在新的目录。
   const unread = !board.data && (tab === 'tasks' || (moved && target.taskId !== null))
 
@@ -77,7 +81,7 @@ export function BookmarkDialog({ view, tree, place, onClose }: Props) {
         {
           id: target?.id ?? null,
           projectId: view.project.id,
-          worktreeId: directory?.id ?? null,
+          worktreeId: folder.tree?.id ?? null,
           materialId: material?.materialId ?? null,
           file: material?.file ?? null,
           taskId: task?.taskId ?? null,
@@ -98,8 +102,8 @@ export function BookmarkDialog({ view, tree, place, onClose }: Props) {
         onClose()
       },
     })
-  // 显示不了那个目录时，书签仍然记着原来的版本。
-  const head = directory === tree ? tree?.head : target?.head
+  const current = currentHead(view, folder.tree)
+  const head = current === undefined && !moved ? target?.head : current
   const commit = view.commits.find(commit => commit.oid === head)
   return (
     <Dialog
@@ -125,7 +129,17 @@ export function BookmarkDialog({ view, tree, place, onClose }: Props) {
       <dl className="pairs">
         <dt>工作目录</dt>
         <dd>
-          <code>{directory?.path ?? view.project.path}</code>
+          {folders.options.length === 1 ? (
+            <code>{folder.name}</code>
+          ) : (
+            <OneOf
+              legend="记住哪个目录"
+              options={folders.options}
+              chosen={folder}
+              show={path => <code>{path}</code>}
+              onChoose={chooseFolder}
+            />
+          )}
         </dd>
         {head && (
           <>
@@ -137,16 +151,8 @@ export function BookmarkDialog({ view, tree, place, onClose }: Props) {
           </>
         )}
       </dl>
-      {target && !moved && !stays(view, tree, target) && (
-        <p className="cap">
-          现在打不开这个目录，更新之后仍然保留书签原来的目录和版本。
-          {tree && '要改成正在显示的工作树，请先在列表里点选它。'}
-        </p>
-      )}
-      {moved && (
-        <p className="cap">
-          这个书签原来在 <code>{target.directory}</code>，更新之后改为上面的目录。
-        </p>
+      {folders.options.length > 1 && !moved && current === undefined && (
+        <p className="cap">现在打不开这个目录，更新之后仍然保留书签原来的目录和版本。</p>
       )}
       <Keep what="资料" options={materials.options} chosen={material} onChoose={chooseMaterial} />
       <Keep what="任务" options={tasks.options} chosen={task} onChoose={chooseTask} />
@@ -210,25 +216,47 @@ function Keep(props: {
   onChoose: (key: string | null) => void
 }) {
   const { what, options, chosen, onChoose } = props
-  const group = useId()
   const [only, original] = options
   if (!only) return null
-  if (!original) {
+  if (original) {
     return (
-      <label className="check">
-        <input
-          type="checkbox"
-          checked={chosen !== undefined}
-          onChange={event => onChoose(event.target.checked ? only.key : null)}
-        />
-        同时记住{only.name}
-      </label>
+      <OneOf
+        legend={`同时记住哪一个${what}`}
+        options={options}
+        chosen={chosen}
+        show={name => `同时记住${name}`}
+        none={`不带${what}`}
+        onChoose={onChoose}
+      />
     )
   }
   return (
+    <label className="check">
+      <input
+        type="checkbox"
+        checked={chosen !== undefined}
+        onChange={event => onChoose(event.target.checked ? only.key : null)}
+      />
+      同时记住{only.name}
+    </label>
+  )
+}
+
+/** 在页面上的和书签原有的之间选一个，后者排在后面。`none` 是都不要时的说法，没有就必须选一个。 */
+function OneOf(props: {
+  legend: string
+  options: Option[]
+  chosen: Option | undefined
+  show: (name: string) => ReactNode
+  none?: string
+  onChoose: (key: string | null) => void
+}) {
+  const { legend, options, chosen, show, none, onChoose } = props
+  const group = useId()
+  return (
     <fieldset className="stack-tight">
-      <legend className="hidden">同时记住哪一个{what}</legend>
-      {options.map(option => (
+      <legend className="hidden">{legend}</legend>
+      {options.map((option, index) => (
         <label key={option.key} className="check">
           <input
             type="radio"
@@ -236,19 +264,23 @@ function Keep(props: {
             checked={option.key === chosen?.key}
             onChange={() => onChoose(option.key)}
           />
-          同时记住{option.name}
-          {option === original && '（书签里原来的）'}
+          <span>
+            {show(option.name)}
+            {index > 0 && '（书签里原来的）'}
+          </span>
         </label>
       ))}
-      <label className="check">
-        <input
-          type="radio"
-          name={group}
-          checked={chosen === undefined}
-          onChange={() => onChoose(null)}
-        />
-        不带{what}
-      </label>
+      {none && (
+        <label className="check">
+          <input
+            type="radio"
+            name={group}
+            checked={chosen === undefined}
+            onChange={() => onChoose(null)}
+          />
+          {none}
+        </label>
+      )}
     </fieldset>
   )
 }

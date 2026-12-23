@@ -343,15 +343,23 @@ test('换一个要更新的书签，内容跟着换，已经写下的备注不�
   expect(await save(desk, user)).toMatchObject({ ...kept, note: '改过的' })
 })
 
-test('书签改到另一个目录时写明，绑定在原来目录的任务不能再带着', async () => {
+const hotfix = tree({
+  id: 'hotfix',
+  path: 'D:\\work\\Harbor-hotfix',
+  main: false,
+  branch: 'fix',
+  head: oid('a'),
+})
+
+test('点选了另一个工作树再更新，书签改到那里，绑定在原来目录的任务不能再带着', async () => {
   const { desk, mark } = located()
-  const hotfix = tree({ id: 'hotfix', path: 'D:\\work\\Harbor-hotfix', main: false, branch: 'fix' })
   desk.view = project({ materials: [report, notes], worktrees: [tree(), hotfix] })
   const user = await open(desk)
   await user.click(screen.getByRole('button', { name: /^fix/ }))
   await user.click(screen.getByRole('button', { name: /^本地改动/ }))
   let dialog = await update(user, '核对结论')
-  expect(dialog.getByText(/^这个书签原来在/)).toHaveTextContent(mark.directory)
+  expect(dialog.getByLabelText(hotfix.path)).toBeChecked()
+  expect(dialog.getByLabelText(`${mark.directory}（书签里原来的）`)).not.toBeChecked()
   expect(await dialog.findByText(/「启动演示」在另一个目录/)).toHaveTextContent(
     '更新之后，书签不再带着它。',
   )
@@ -364,6 +372,36 @@ test('书签改到另一个目录时写明，绑定在原来目录的任务不�
   dialog = await update(user, '核对结论')
   expect(dialog.queryByText(/在另一个目录/)).toBeNull()
   expect(await save(desk, user)).toMatchObject({ ...kept, worktreeId: 'main-tree' })
+})
+
+test('没有点选过工作树时，更新书签保留它原来的目录和版本，也可以改到页面上的', async () => {
+  const { desk, mark } = located()
+  desk.view = project({ materials: [report, notes], worktrees: [tree(), hotfix] })
+  const elsewhere = { ...mark, worktreeId: 'hotfix', directory: hotfix.path }
+  desk.overview = overview({ projects: [card()], bookmarks: [elsewhere] })
+  const there = task({ worktreeId: 'hotfix', directory: hotfix.path })
+  desk.board.tasks = [task({ id: 'other', name: '别的任务' }), there]
+  // 从侧栏打开项目，先显示的是主工作树。
+  const user = await open(desk)
+  expect(screen.getByRole('button', { name: /^main/, pressed: true })).toBeVisible()
+  await user.click(screen.getByRole('button', { name: /^本地改动/ }))
+  let dialog = await start(user)
+  expect(dialog.getByText('D:\\work\\Harbor')).toBeVisible()
+  expect(dialog.queryByRole('radio')).toBeNull()
+  await user.click(dialog.getByRole('button', { name: '取消' }))
+
+  dialog = await update(user, '核对结论')
+  expect(dialog.getByLabelText(`${hotfix.path}（书签里原来的）`)).toBeChecked()
+  expect(dialog.getByText('aaaaaaa')).toBeVisible()
+  expect(await dialog.findByLabelText('同时记住任务「启动演示」')).toBeChecked()
+  await user.type(dialog.getByLabelText('下一步'), '！')
+  expect(await save(desk, user)).toMatchObject({ ...kept, worktreeId: 'hotfix' })
+
+  dialog = await update(user, '核对结论')
+  await user.click(dialog.getByLabelText('D:\\work\\Harbor'))
+  expect(dialog.getByText('bbbbbbb')).toBeVisible()
+  expect(await dialog.findByText(/「启动演示」在另一个目录/)).toHaveTextContent(hotfix.path)
+  expect(await save(desk, user)).toMatchObject({ ...kept, worktreeId: 'main-tree', taskId: null })
 })
 
 test('书签的目录在工作区之外时提示重新添加，只改备注不会换掉它', async () => {
@@ -407,7 +445,8 @@ test('书签的目录在工作区之外时提示重新添加，只改备注不�
   expect(group).toBeVisible()
 
   let dialog = await start(user)
-  expect(dialog.getByText(away.path)).toBeVisible()
+  const original = `${away.path}（书签里原来的）`
+  expect(dialog.getByLabelText(original)).toBeChecked()
   expect(dialog.getByText('aaaaaaa')).toBeVisible()
   expect(dialog.getByText(/^现在打不开这个目录/)).toHaveTextContent('仍然保留书签原来的目录')
   await user.type(dialog.getByLabelText('下一步'), '！')
@@ -419,12 +458,11 @@ test('书签的目录在工作区之外时提示重新添加，只改备注不�
   expect(screen.queryByText(/不在任何工作区里/)).toBeNull()
   dialog = await start(user)
   expect(dialog.queryByText(/^现在打不开这个目录/)).toBeNull()
-  expect(dialog.getByText(/^这个书签原来在/)).toHaveTextContent(away.path)
+  expect(dialog.getByLabelText(original)).not.toBeChecked()
   expect(await save(desk, user)).toMatchObject({ worktreeId: 'main-tree', taskId: null })
 })
 
 test('收回读取仓库的许可之后，只改备注也不会换掉书签的目录', async () => {
-  const hotfix = tree({ id: 'hotfix', path: 'D:\\work\\Harbor-hotfix', main: false, branch: 'fix' })
   const mark = bookmark({ worktreeId: 'hotfix', directory: hotfix.path, head: oid('a') })
   const locked = card({ gitAccess: 'denied' })
   const desk = new Desk({ view: project({ project: locked, worktrees: [tree(), hotfix] }) })
