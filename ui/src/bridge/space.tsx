@@ -98,18 +98,13 @@ export function useTools() {
 
 /** 一条变化通知影响哪些查询。 */
 export function affectedBy(space: Space, change: Change): QueryKey[] {
+  // 移除工作区的预览要数项目、书签、任务和资料关联，其中任何一种变了都要重新读取。
+  const removal = [space, 'usage']
   switch (change.kind) {
     case 'catalog':
-      return [
-        [space, 'overview'],
-        [space, 'search'],
-        [space, 'resume'],
-      ]
+      return [[space, 'overview'], [space, 'search'], [space, 'resume'], removal]
     case 'project':
-      return [
-        [space, 'project', change.projectId],
-        [space, 'resume'],
-      ]
+      return [[space, 'project', change.projectId], [space, 'resume'], removal]
     case 'worktree':
       return ['status', 'local'].map(part => [
         space,
@@ -123,6 +118,7 @@ export function affectedBy(space: Space, change: Change): QueryKey[] {
         [space, 'project', change.projectId, 'tasks'],
         [space, 'runs'],
         [space, 'resume'],
+        removal,
       ]
     case 'scan': {
       const listed = [
@@ -130,7 +126,7 @@ export function affectedBy(space: Space, change: Change): QueryKey[] {
         [space, 'report', change.rootId],
       ]
       // 扫描会重新匹配资料，也会发现目录移走，所以结束后正在看的项目也要更新。
-      return change.running ? listed : [...listed, [space, 'project']]
+      return change.running ? listed : [...listed, [space, 'project'], removal]
     }
   }
 }

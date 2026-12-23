@@ -238,10 +238,11 @@ pub async fn compare(
 
 /// 记录每次查询的目录，用来证明未许可的项目没有运行过 Git。
 ///
-/// 还可以让一次工作树列表或短号查询在读完之后停住，模拟迟到的结果。
+/// 还可以让一次仓库身份、工作树列表或短号查询在读完之后停住，模拟迟到的结果。
 pub struct RecordingGit {
     inner: GitCli,
     calls: Mutex<Vec<PathBuf>>,
+    pub hold_next_identity: AtomicBool,
     pub hold_next_listing: AtomicBool,
     pub hold_next_lookup: AtomicBool,
     pub held: Notify,
@@ -253,6 +254,7 @@ impl RecordingGit {
         Arc::new(Self {
             inner: GitCli::detect(),
             calls: Mutex::default(),
+            hold_next_identity: AtomicBool::new(false),
             hold_next_listing: AtomicBool::new(false),
             hold_next_lookup: AtomicBool::new(false),
             held: Notify::new(),
@@ -286,7 +288,9 @@ impl GitReader for RecordingGit {
     }
     async fn identify(&self, dir: &Path) -> GitResult<RepoIdentity> {
         self.note(dir);
-        self.inner.identify(dir).await
+        let identity = self.inner.identify(dir).await;
+        self.pause(&self.hold_next_identity).await;
+        identity
     }
     async fn worktrees(&self, dir: &Path) -> GitResult<Vec<ListedWorktree>> {
         self.note(dir);

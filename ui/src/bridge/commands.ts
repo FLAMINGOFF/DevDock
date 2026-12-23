@@ -9,6 +9,7 @@ import type {
   BookmarkView,
   CommitInfo,
   Comparison,
+  Fingerprint,
   LinkSeen,
   LocalChanges,
   MaterialDetail,
@@ -22,12 +23,12 @@ import type {
   ProjectId,
   ProjectView,
   RelocationPreview,
+  RemovalPreview,
   ResumePlan,
   ReviewDecision,
   Revision,
   RevisionMatches,
   RootId,
-  RootUsage,
   RunFrame,
   RunId,
   RunPreview,
@@ -80,8 +81,9 @@ export function commandsFor(space: Space) {
       on<ScanReport>('scan_root', { rootId, onEvent: channel(receive) }),
     cancelScan: (rootId: RootId) => on<void>('cancel_scan', { rootId }),
     scanReport: (rootId: RootId) => on<ScanReport | null>('scan_report', { rootId }),
-    rootUsage: (rootId: RootId) => on<RootUsage>('root_usage', { rootId }),
-    removeRoot: (rootId: RootId) => on<void>('remove_root', { rootId }),
+    rootUsage: (rootId: RootId) => on<RemovalPreview>('root_usage', { rootId }),
+    /** `seen` 来自用户确认的那份预览。清单在那之后变过时拒绝。 */
+    removeRoot: (rootId: RootId, seen: Fingerprint) => on<void>('remove_root', { rootId, seen }),
 
     registerFolder: (rootId: RootId, rel: string) =>
       on<ProjectId>('register_folder', { rootId, rel }),
@@ -101,8 +103,8 @@ export function commandsFor(space: Space) {
         rootId: place.rootId,
         rel: place.rel,
       }),
-    relocateProject: (projectId: ProjectId, place: Place) =>
-      on<void>('relocate_project', { projectId, rootId: place.rootId, rel: place.rel }),
+    relocateProject: ({ projectId, place, seen }: RelocationPreview) =>
+      on<void>('relocate_project', { projectId, rootId: place.rootId, rel: place.rel, seen }),
 
     getMaterial: (projectId: ProjectId, materialId: MaterialId) =>
       on<MaterialDetail>('get_material', { projectId, materialId }),

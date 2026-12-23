@@ -13,6 +13,7 @@ use crate::adapters::fs;
 use crate::adapters::fs::discover::{describe, membership};
 use crate::adapters::sqlite::NewProject;
 use crate::domain::catalog::{Project, Root, containing};
+use crate::domain::fingerprint::Fingerprint;
 use crate::domain::ids::RootId;
 use crate::domain::location::PathKey;
 use crate::error::{AppError, AppResult, ErrorCode};
@@ -38,6 +39,16 @@ pub struct RootUsage {
     pub reviews: usize,
     /// 其他工作区的书签里，会保留下来、但不再带着资料和文件的。
     pub detached_bookmarks: usize,
+}
+
+/// 移除工作区之前给用户看的内容。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct RemovalPreview {
+    #[serde(flatten)]
+    pub usage: RootUsage,
+    /// 这份清单的指纹，确认时原样传回。
+    pub seen: Fingerprint,
 }
 
 impl App {
@@ -117,30 +128,46 @@ impl App {
         Ok(project)
     }
 
-    pub async fn root_usage(&self, root: &RootId) -> AppResult<RootUsage> {
+    /// 移除工作区会带走哪些记录。
+    pub async fn preview_removal(&self, root: &RootId) -> AppResult<RemovalPreview> {
         let catalog = self.store.catalog().await?;
+        if catalog.root(root).is_none() {
+            return Err(AppError::not_found("工作区"));
+        }
         let removal = catalog.removal(root);
-        let gone = |project| removal.projects.contains(project);
-        let (bookmarks, tasks, links) = (&catalog.bookmarks, &catalog.tasks, &catalog.links);
-        Ok(RootUsage {
-            projects: removal.projects.len(),
-            bookmarks: bookmarks.iter().filter(|it| gone(&it.project_id)).count(),
-            tasks: tasks.iter().filter(|it| gone(&it.project_id)).count(),
-            reviews: links
-                .iter()
-                .filter(|link| link.is_decided() && removal.takes(link))
-                .count(),
-            detached_bookmarks: bookmarks.iter().filter(|it| removal.detaches(it)).count(),
+        let losses = catalog.losses(&removal);
+        Ok(RemovalPreview {
+            usage: RootUsage {
+                projects: losses.projects.len(),
+                bookmarks: losses.bookmarks.len(),
+                tasks: losses.tasks.len(),
+                reviews: losses.reviews.len(),
+                detached_bookmarks: losses.detached.len(),
+            },
+            seen: Fingerprint::of(&losses),
         })
     }
 
+    pub async fn root_usage(&self, root: &RootId) -> AppResult<RootUsage> {
+        Ok(self.preview_removal(root).await?.usage)
+    }
+
     /// 从列表移除工作区。只删除 DevDock 的记录，磁盘文件不变。
-    pub async fn remove_root(&self, root: &RootId) -> AppResult<()> {
+    ///
+    /// `seen` 来自用户确认的那份预览。清单在那之后变过时什么也不删，要求核对新的清单。
+    pub async fn confirm_removal(&self, root: &RootId, seen: Fingerprint) -> AppResult<()> {
         self.save_ends().await?;
+        // 用户已经决定移除，扫描没有必要继续。清单也不会再因为它变化。
         self.scans.cancel(root);
-        self.store.remove_root(root).await?;
+        self.store.remove_root(root, seen).await?;
         self.session.lock().unwrap().reports.remove(root);
         self.updates.publish(Change::Catalog);
         Ok(())
+    }
+
+    /// 不经过界面确认，按此刻的清单移除工作区。
+    pub async fn remove_root(&self, root: &RootId) -> AppResult<()> {
+        let preview = self.preview_removal(root).await?;
+        self.confirm_removal(root, preview.seen).await
     }
 }

@@ -37,20 +37,36 @@ export function Relocate({ view }: { view: ProjectView }) {
   )
 }
 
+const CHANGED = {
+  code: 'STALE',
+  message: '刚才核对的情况有变化。上面是重新核对的结果，请再看一遍。',
+} as const
+
+/** 只按眼前的核对结果改绑。情况变过时重新核对，由用户再确认一次。 */
 function ConfirmMove(props: { preview: RelocationPreview; onClose: () => void }) {
-  const { preview, onClose } = props
+  const { onClose } = props
   const { api } = useSpace()
   const { say } = useNotice()
-  const move = useMutation({
-    mutationFn: () => api.relocateProject(preview.projectId, preview.place),
-    onSuccess: () => say(`已改到 ${preview.place.path}`),
+  const [preview, setPreview] = useState(props.preview)
+  const again = useMutation({
+    mutationFn: () => api.previewRelocation(preview.projectId, preview.place),
+    onSuccess: setPreview,
   })
+  const move = useMutation({
+    mutationFn: () => api.relocateProject(preview),
+    onSuccess: () => say(`已改到 ${preview.place.path}`),
+    onError: failure => {
+      if (failure.code === 'STALE') again.mutate()
+    },
+  })
+  const refused = move.error?.code === 'STALE'
   const { commits } = preview
   return (
     <Dialog
       title="改用这个位置？"
       action="改用新位置"
       busy={move.isPending}
+      disabled={again.isPending || again.isError}
       onConfirm={() => move.mutate(undefined, { onSuccess: onClose })}
       onClose={onClose}
     >
@@ -78,7 +94,9 @@ function ConfirmMove(props: { preview: RelocationPreview; onClose: () => void })
           </li>
         )}
       </ul>
-      {move.error && <Problem failure={move.error} />}
+      {again.error && <Problem failure={again.error} retry={() => again.mutate()} />}
+      {refused && !again.error && <Problem failure={CHANGED} />}
+      {move.error && !refused && <Problem failure={move.error} />}
     </Dialog>
   )
 }

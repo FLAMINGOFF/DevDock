@@ -1,6 +1,6 @@
 //! 已登记对象：扫描根、项目、工作树、资料关联和书签。
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -122,7 +122,7 @@ impl MaterialLink {
 }
 
 /// 续做书签。保存的是当时的位置与版本，不随后来的变化更新。
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Bookmark {
     pub id: BookmarkId,
     pub project_id: ProjectId,
@@ -136,7 +136,7 @@ pub struct Bookmark {
     pub saved_ms: i64,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct BookmarkedMaterial {
     pub id: MaterialId,
     pub display_path: String,
@@ -146,7 +146,7 @@ pub struct BookmarkedMaterial {
 }
 
 /// 保存书签时的任务版本。恢复时任务可能已经改过。
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct BookmarkedTask {
     pub id: TaskId,
     pub revision: u32,
@@ -188,6 +188,22 @@ impl Removal {
         !self.projects.contains(&bookmark.project_id)
             && material.is_some_and(|material| self.materials.contains(&material.id))
     }
+}
+
+/// 移除工作区会让用户失去的记录。预览里的数量和确认时核对的指纹都由它得出。
+///
+/// 每一项都带着用户能改的内容，所以增减记录和改动其中一条，得到的都是另一份清单。随时可以重新
+/// 得到的内容不算，例如没有处理过的资料建议。
+#[derive(Debug, PartialEq, Eq, Hash)]
+pub struct Losses<'a> {
+    pub projects: BTreeSet<&'a ProjectId>,
+    /// 任务和它现在的版本。
+    pub tasks: BTreeMap<&'a TaskId, u32>,
+    pub bookmarks: BTreeMap<&'a BookmarkId, &'a Bookmark>,
+    /// 用户确认、忽略或手工添加过的资料关联。
+    pub reviews: BTreeMap<(&'a ProjectId, &'a MaterialId), (LinkState, bool, Option<&'a Oid>)>,
+    /// 会保留下来、但不再带着资料和文件的书签。
+    pub detached: BTreeMap<&'a BookmarkId, &'a Bookmark>,
 }
 
 /// 某一时刻的全部登记内容，各部分来自同一个事务。
@@ -233,6 +249,34 @@ impl Catalog {
         removal.rehomed_materials.sort_unstable();
         removal.rehomed_materials.dedup();
         removal
+    }
+
+    /// `removal` 会让用户失去哪些记录。
+    pub fn losses(&self, removal: &Removal) -> Losses<'_> {
+        let gone = |project: &ProjectId| removal.projects.contains(project);
+        let projects = self.projects.iter().map(|item| &item.id);
+        let tasks = self.tasks.iter().filter(|item| gone(&item.project_id));
+        let (bookmarks, links) = (self.bookmarks.iter(), self.links.iter());
+        Losses {
+            projects: projects.filter(|id| gone(id)).collect(),
+            tasks: tasks.map(|item| (&item.id, item.revision)).collect(),
+            bookmarks: bookmarks
+                .clone()
+                .filter(|item| gone(&item.project_id))
+                .map(|item| (&item.id, item))
+                .collect(),
+            reviews: links
+                .filter(|link| link.is_decided() && removal.takes(link))
+                .map(|link| {
+                    let id = (&link.project_id, &link.material_id);
+                    (id, (link.state, link.manual, link.oid.as_ref()))
+                })
+                .collect(),
+            detached: bookmarks
+                .filter(|item| removal.detaches(item))
+                .map(|item| (&item.id, item))
+                .collect(),
+        }
     }
 
     pub fn project(&self, id: &ProjectId) -> Option<&Project> {

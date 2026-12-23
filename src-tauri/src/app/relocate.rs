@@ -11,8 +11,9 @@ use super::roots::Place;
 use super::updates::Change;
 use super::{App, blocking};
 use crate::adapters::fs::{self, Presence};
-use crate::adapters::sqlite::Relocation;
+use crate::adapters::sqlite::{Relocation, StoreError};
 use crate::domain::catalog::{Catalog, GitAccess, Project, Root, containing};
+use crate::domain::fingerprint::Fingerprint;
 use crate::domain::ids::{MaterialId, ProjectId, RootId};
 use crate::domain::location::PathKey;
 use crate::domain::marker::Marker;
@@ -31,9 +32,11 @@ pub struct RelocationPreview {
     pub materials: usize,
     /// 新位置已经登记成另一个项目时，它的名称。确认后两者合并。
     pub merges: Option<String>,
+    /// 以上内容的指纹，确认时原样传回。
+    pub seen: Fingerprint,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct KnownCommits {
     pub known: usize,
@@ -58,7 +61,22 @@ impl App {
         Ok(self.check_relocation(project, root, rel).await?.preview)
     }
 
-    /// 重新核对一遍再写入，然后刷新仓库和资料。
+    /// 用户确认了 `seen` 这份预览。重新核对一遍，结果和它不同时不改绑，要求再看一次。
+    pub async fn confirm_relocation(
+        &self,
+        project: &ProjectId,
+        root: &RootId,
+        rel: &str,
+        seen: Fingerprint,
+    ) -> AppResult<()> {
+        let checked = self.check_relocation(project, root, rel).await?;
+        if checked.preview.seen != seen {
+            return Err(StoreError::Stale.into());
+        }
+        self.apply_relocation(project, checked.relocation).await
+    }
+
+    /// 不经过界面确认，按此刻核对的结果改绑。
     pub async fn relocate_project(
         &self,
         project: &ProjectId,
@@ -66,9 +84,12 @@ impl App {
         rel: &str,
     ) -> AppResult<()> {
         let checked = self.check_relocation(project, root, rel).await?;
-        self.store
-            .relocate_project(project, checked.relocation)
-            .await?;
+        self.apply_relocation(project, checked.relocation).await
+    }
+
+    /// 写入核对过的结果，然后刷新仓库和资料。
+    async fn apply_relocation(&self, project: &ProjectId, to: Relocation) -> AppResult<()> {
+        self.store.relocate_project(project, to).await?;
         self.forget_missing(project);
         // 改绑已经完成。刷新失败时由项目页说明原因。
         let _ = self.refresh_project(project).await;
@@ -97,32 +118,33 @@ impl App {
         }
         let (commits, common_dir) = self.check_repository(&catalog, project, &key).await?;
         let materials = moved_materials(&catalog, project, &key).await?;
-        let merges = catalog
-            .projects
-            .iter()
-            .find(|other| other.key == key)
-            .map(|other| other.name.clone());
+        let merges = catalog.projects.iter().find(|other| other.key == key);
+        let relocation = Relocation {
+            from: project.key.clone(),
+            display_path: display_under(&root, &key),
+            root_id: root.id.clone(),
+            common_dir,
+            materials,
+            merges: merges.map(|other| other.id.clone()),
+            key,
+        };
+        let merges = merges.map(|other| other.name.clone());
         Ok(Checked {
             preview: RelocationPreview {
                 project_id: id.clone(),
                 old_path: project.display_path.clone(),
-                place: Place {
-                    root_id: root.id.clone(),
-                    rel: rel.to_owned(),
-                    path: display_under(&root, &key),
-                },
-                same_name: project.key.name() == key.name(),
+                same_name: project.key.name() == relocation.key.name(),
                 commits,
-                materials: materials.len(),
+                materials: relocation.materials.len(),
+                seen: Fingerprint::of(&(&relocation, commits, &merges)),
                 merges,
+                place: Place {
+                    root_id: root.id,
+                    rel: rel.to_owned(),
+                    path: relocation.display_path.clone(),
+                },
             },
-            relocation: Relocation {
-                display_path: display_under(&root, &key),
-                root_id: root.id,
-                key,
-                common_dir,
-                materials,
-            },
+            relocation,
         })
     }
 

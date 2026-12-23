@@ -5,9 +5,10 @@ use std::sync::Arc;
 use devdock_core::AppResult;
 use devdock_core::adapters::sqlite::ProjectEdit;
 use devdock_core::app::{
-    AccessOutcome, Overview, Place, ProjectView, RelocationPreview, RootUsage, ScanEvent,
+    AccessOutcome, Overview, Place, ProjectView, RelocationPreview, RemovalPreview, ScanEvent,
     ScanReport, SearchResults, Update,
 };
+use devdock_core::domain::fingerprint::Fingerprint;
 use devdock_core::domain::ids::{ProjectId, RootId, WorktreeId};
 use tauri::ipc::Channel;
 use tauri::{State, WebviewWindow};
@@ -103,14 +104,26 @@ pub async fn scan_report(
     Ok(desk.app(space).await?.last_report(&root_id))
 }
 
+/// 移除之前的预览。
 #[tauri::command]
-pub async fn root_usage(desk: Shared<'_>, space: Space, root_id: RootId) -> AppResult<RootUsage> {
-    desk.app(space).await?.root_usage(&root_id).await
+pub async fn root_usage(
+    desk: Shared<'_>,
+    space: Space,
+    root_id: RootId,
+) -> AppResult<RemovalPreview> {
+    desk.app(space).await?.preview_removal(&root_id).await
 }
 
+/// `seen` 是用户确认的那份预览的指纹。
 #[tauri::command]
-pub async fn remove_root(desk: Shared<'_>, space: Space, root_id: RootId) -> AppResult<()> {
-    desk.app(space).await?.remove_root(&root_id).await
+pub async fn remove_root(
+    desk: Shared<'_>,
+    space: Space,
+    root_id: RootId,
+    seen: Fingerprint,
+) -> AppResult<()> {
+    let app = desk.app(space).await?;
+    app.confirm_removal(&root_id, seen).await
 }
 
 #[tauri::command]
@@ -198,6 +211,7 @@ pub async fn preview_relocation(
     app.preview_relocation(&project_id, &root_id, &rel).await
 }
 
+/// `seen` 是用户确认的那份预览的指纹。
 #[tauri::command]
 pub async fn relocate_project(
     desk: Shared<'_>,
@@ -205,7 +219,9 @@ pub async fn relocate_project(
     project_id: ProjectId,
     root_id: RootId,
     rel: String,
+    seen: Fingerprint,
 ) -> AppResult<()> {
     let app = desk.app(space).await?;
-    app.relocate_project(&project_id, &root_id, &rel).await
+    app.confirm_relocation(&project_id, &root_id, &rel, seen)
+        .await
 }

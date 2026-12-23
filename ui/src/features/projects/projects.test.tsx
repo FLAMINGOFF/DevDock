@@ -1,6 +1,6 @@
 import { act, screen, waitFor, within } from '@testing-library/react'
 import { expect, test, vi } from 'vitest'
-import type { ScanReport } from '../../bridge/types'
+import type { Change, RelocationPreview, RemovalPreview, ScanReport } from '../../bridge/types'
 import { Desk, failure } from '../../test/desk'
 import { card, NOW, overview, project, root, tree } from '../../test/fixtures'
 
@@ -237,6 +237,92 @@ test('其他工作区的书签会失去这里的资料时，移除之前也要�
   ).toBeVisible()
 })
 
+/** 移除预览的内容。`seen` 是这份清单的指纹。 */
+function removal(bookmarks: number, seen: string): RemovalPreview {
+  return { projects: 1, bookmarks, tasks: 0, reviews: 0, detachedBookmarks: 0, seen }
+}
+
+/** 打开移除工作区的预览。 */
+async function openRemoval(desk: Desk) {
+  const user = desk.open()
+  await user.click(await screen.findByRole('button', { name: 'work' }))
+  await user.click(await screen.findByRole('button', { name: '移除工作区…' }))
+  const dialog = within(screen.getByRole('dialog', { name: '移除工作区' }))
+  const confirm = dialog.getByRole('button', { name: '移除' })
+  await waitFor(() => expect(confirm).toBeEnabled())
+  return { user, dialog, confirm }
+}
+
+test('移除预览打开之后记录有变化，读到新的清单才能确认', async () => {
+  const desk = new Desk().on('root_usage', () => removal(1, 'first'))
+  const { user, dialog, confirm } = await openRemoval(desk)
+  const read = () => desk.got('root_usage').length
+  const changes: Change[] = [
+    { kind: 'catalog' },
+    { kind: 'project', projectId: 'harbor' },
+    { kind: 'tasks', projectId: 'harbor' },
+    { kind: 'scan', rootId: root.id, running: false },
+  ]
+  for (const change of changes) {
+    const before = read()
+    await desk.tell(change)
+    expect(read(), change.kind).toBe(before + 1)
+  }
+  // 重新读到的清单没有变，不打扰。
+  await waitFor(() => expect(confirm).toBeEnabled())
+  expect(dialog.queryByRole('alert')).toBeNull()
+
+  const reading = Promise.withResolvers<RemovalPreview>()
+  desk.on('root_usage', () => reading.promise)
+  await desk.tell({ kind: 'catalog' })
+  await waitFor(() => expect(confirm).toBeDisabled())
+  await act(async () => reading.resolve(removal(2, 'second')))
+  expect(await dialog.findByText(/2 个书签/)).toBeVisible()
+  expect(dialog.getByRole('alert')).toHaveTextContent('会删除的记录有变化')
+  expect(desk.got('remove_root')).toEqual([])
+  await user.click(confirm)
+  expect(desk.got('remove_root')).toEqual([{ space: 'local', rootId: root.id, seen: 'second' }])
+})
+
+test('数量相同、内容不同的清单也算有变化', async () => {
+  const desk = new Desk().on('root_usage', () => removal(1, 'first'))
+  const { dialog } = await openRemoval(desk)
+  desk.on('root_usage', () => removal(1, 'second'))
+  await desk.tell({ kind: 'catalog' })
+  expect(await dialog.findByRole('alert')).toHaveTextContent('会删除的记录有变化')
+})
+
+test('确认时清单刚好变过，什么也不删，核对新的清单之后再移除', async () => {
+  const desk = new Desk().on('root_usage', () => removal(1, 'first'))
+  const { user, dialog, confirm } = await openRemoval(desk)
+  desk.on('root_usage', () => removal(3, 'second'))
+  desk.on('remove_root', ({ seen }) => {
+    if (seen !== 'second') throw failure('STALE', '内容已经变化，请刷新后重试。')
+    desk.overview = overview({ roots: [], projects: [] })
+  })
+  await user.click(confirm)
+  expect(await dialog.findByText(/3 个书签/)).toBeVisible()
+  expect(dialog.getByRole('alert')).toHaveTextContent('会删除的记录有变化')
+  expect(screen.queryByText(/^已移除工作区/)).toBeNull()
+  await user.click(confirm)
+  expect(await screen.findByText(`已移除工作区 ${root.path}`)).toBeVisible()
+  expect(desk.got('remove_root').map(args => args.seen)).toEqual(['first', 'second'])
+})
+
+test('清单读不到时不能移除，重试读到之后才可以', async () => {
+  const desk = new Desk().on('root_usage', () => removal(1, 'first'))
+  const { user, dialog, confirm } = await openRemoval(desk)
+  desk.on('root_usage', () => {
+    throw failure('STORE_FAILED', '数据库正忙。')
+  })
+  await desk.tell({ kind: 'catalog' })
+  expect(await dialog.findByRole('alert')).toHaveTextContent('数据库正忙。')
+  expect(confirm).toBeDisabled()
+  desk.on('root_usage', () => removal(1, 'first'))
+  await user.click(dialog.getByRole('button', { name: '重试' }))
+  await waitFor(() => expect(confirm).toBeEnabled())
+})
+
 test('移除工作区或项目的途中去了别处，就留在那里', async () => {
   const other = card({ id: 'other', name: '别处' })
   const desk = new Desk({ overview: overview({ projects: [card(), other] }) })
@@ -355,6 +441,47 @@ test('目录移走后，核对新位置再改绑', async () => {
     { space: 'local', projectId: 'harbor', rootId: root.id, rel: '归档/港口' },
   ])
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+})
+
+test('确认新位置时情况刚好变过，不改绑，重新核对之后再确认', async () => {
+  const gone = project({ presence: 'missing', worktrees: [tree({ presence: 'missing' })] })
+  const place = { rootId: root.id, rel: '归档/Harbor', path: 'D:\\work\\归档\\Harbor' }
+  const checked = (merges: string | null, seen: string): RelocationPreview => ({
+    projectId: 'harbor',
+    oldPath: 'D:\\work\\Harbor',
+    place,
+    sameName: true,
+    commits: null,
+    materials: 0,
+    merges,
+    seen,
+  })
+  const desk = new Desk({ view: gone }).on('pick_place', () => place)
+  desk.on('preview_relocation', () => checked(null, 'first'))
+  desk.on('relocate_project', ({ seen }) => {
+    if (seen !== 'second') throw failure('STALE', '内容已经变化，请刷新后重试。')
+  })
+  const user = await open(desk, 'Harbor')
+  await user.click(await screen.findByRole('button', { name: '选择新位置…' }))
+  const dialog = within(await screen.findByRole('dialog', { name: '改用这个位置？' }))
+  expect(dialog.queryByText(/合并/)).toBeNull()
+
+  // 新位置刚刚被登记成另一个项目。重新核对失败时也不能确认。
+  desk.on('preview_relocation', () => {
+    throw failure('STORE_FAILED', '数据库正忙。')
+  })
+  const confirm = dialog.getByRole('button', { name: '改用新位置' })
+  await user.click(confirm)
+  expect(await dialog.findByRole('alert')).toHaveTextContent('数据库正忙。')
+  expect(confirm).toBeDisabled()
+  desk.on('preview_relocation', () => checked('港口', 'second'))
+  await user.click(dialog.getByRole('button', { name: '重试' }))
+  expect(await dialog.findByText(/新位置已经登记为「港口」/)).toBeVisible()
+  expect(dialog.getByRole('alert')).toHaveTextContent('刚才核对的情况有变化')
+
+  await user.click(confirm)
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  expect(desk.got('relocate_project').map(args => args.seen)).toEqual(['first', 'second'])
 })
 
 test('监听跟随选中的工作树，离开项目时停止', async () => {

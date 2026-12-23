@@ -3,6 +3,7 @@
 mod support;
 
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use devdock_core::adapters::fs::Presence;
@@ -278,6 +279,57 @@ async fn moved_projects_keep_their_bookmarks_and_reviews() {
     assert!(matches!(plan.version, VersionCheck::Same { .. }));
     assert_eq!(plan.material.unwrap().file_present, Some(true));
     assert!(scan(&app, &root).await.missing.is_empty());
+}
+
+#[tokio::test]
+async fn a_move_confirmed_from_an_outdated_check_changes_nothing() {
+    let bench = Bench::new();
+    bench.repo("App").commit("一", &[("a.txt", "1\n")]);
+    let git = RecordingGit::new();
+    let app = Arc::new(bench.open_with(git.clone()));
+    let (root, project) = scan_allowing(&app, &bench.work(), "App").await;
+    app.save_bookmark(draft(&project.id, None, None, "搬家之前"))
+        .await
+        .unwrap();
+    std::fs::create_dir(bench.work().join("归档")).unwrap();
+    std::fs::rename(bench.work().join("App"), bench.work().join("归档/App")).unwrap();
+
+    // 核对的时候，新位置还没有登记。确认之前，扫描把它登记成了另一个项目。
+    let before = app.preview_relocation(&project.id, &root, "归档/App");
+    let before = before.await.unwrap();
+    assert_eq!(before.merges, None);
+    scan(&app, &root).await;
+    let refused = app.confirm_relocation(&project.id, &root, "归档/App", before.seen);
+    assert_eq!(refused.await.unwrap_err().code, ErrorCode::Stale);
+    assert_eq!(app.projects().await.unwrap().len(), 2);
+    assert_eq!(app.project(&project.id).await.unwrap().key, project.key);
+
+    // 写入前的最后一刻，那个项目又不在了。这时也不能照旧写入。
+    let now = app.preview_relocation(&project.id, &root, "归档/App");
+    let now = now.await.unwrap();
+    assert_eq!(now.merges.as_deref(), Some("App"));
+    git.hold_next_identity.store(true, Ordering::SeqCst);
+    let late = tokio::spawn({
+        let (app, id, root, seen) = (app.clone(), project.id.clone(), root.clone(), now.seen);
+        async move { app.confirm_relocation(&id, &root, "归档/App", seen).await }
+    });
+    let held = tokio::time::timeout(Duration::from_secs(20), git.held.notified());
+    held.await.expect("应当停在读取之后");
+    app.relocate_project(&project.id, &root, "归档/App")
+        .await
+        .unwrap();
+    git.release.notify_one();
+    let refused = late.await.unwrap().unwrap_err();
+    assert_eq!(refused.code, ErrorCode::Stale);
+
+    let projects = app.projects().await.unwrap();
+    assert_eq!(projects.len(), 1);
+    assert_eq!(
+        (&projects[0].id, projects[0].key.name()),
+        (&project.id, "App")
+    );
+    let bookmarks = app.overview().await.unwrap().bookmarks;
+    assert_eq!(bookmarks.len(), 1);
 }
 
 #[tokio::test]

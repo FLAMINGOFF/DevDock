@@ -40,7 +40,7 @@ pub use open::OpenTarget;
 pub use overview::{BookmarkView, Overview, ProjectCard, RootView};
 pub use project::{MaterialView, ProjectView, RegisteredAs, WorktreeView};
 pub use relocate::{KnownCommits, RelocationPreview};
-pub use roots::{Place, RootUsage};
+pub use roots::{Place, RemovalPreview, RootUsage};
 pub use run::{RunFrame, RunView, Stopping};
 pub use scan::{
     Completeness, LinkedFolder, MissingItem, MissingKind, ScanEvent, ScanReport, ScanSink,

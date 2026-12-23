@@ -115,6 +115,13 @@ export type FileChange = { path: string, oldPath: string | null,
  */
 lines: LineCount | null, };
 
+/**
+ * 一份预览内容的指纹。用户确认时原样传回，和那一刻的内容比较，不同就要重新核对。
+ *
+ * 只在同一次运行里可以比较，不写入数据文件。
+ */
+export type Fingerprint = string;
+
 export type FolderEntry = { name: string, kind: EntryKind, size: number, modifiedMs: number | null,
 /**
  * 扩展名像文本文件，可以尝试预览。
@@ -420,7 +427,28 @@ materials: number,
 /**
  * 新位置已经登记成另一个项目时，它的名称。确认后两者合并。
  */
-merges: string | null, };
+merges: string | null,
+/**
+ * 以上内容的指纹，确认时原样传回。
+ */
+seen: Fingerprint, };
+
+/**
+ * 移除工作区之前给用户看的内容。
+ */
+export type RemovalPreview = {
+/**
+ * 这份清单的指纹，确认时原样传回。
+ */
+seen: Fingerprint, projects: number, bookmarks: number, tasks: number,
+/**
+ * 用户确认、忽略或手工添加过的资料关联，包括其他工作区的项目引用这里资料的那些。
+ */
+reviews: number,
+/**
+ * 其他工作区的书签里，会保留下来、但不再带着资料和文件的。
+ */
+detachedBookmarks: number, };
 
 /**
  * 在一个仓库里解析短号的结果。
@@ -448,19 +476,6 @@ export type RevisionMatches = { resolution: Resolution, commits: Array<CommitInf
  * 用户选定的扫描根。
  */
 export type RootId = string;
-
-/**
- * 移除工作区会一并删除的记录数量，确认前展示。
- */
-export type RootUsage = { projects: number, bookmarks: number, tasks: number,
-/**
- * 用户确认、忽略或手工添加过的资料关联，包括其他工作区的项目引用这里资料的那些。
- */
-reviews: number,
-/**
- * 其他工作区的书签里，会保留下来、但不再带着资料和文件的。
- */
-detachedBookmarks: number, };
 
 export type RootView = { id: RootId, path: string,
 /**

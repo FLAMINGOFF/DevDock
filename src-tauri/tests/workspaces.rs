@@ -7,6 +7,7 @@ use std::path::Path;
 use devdock_core::adapters::sqlite::ReviewDecision;
 use devdock_core::app::{
     BookmarkDraft, Completeness, LinkedFolder, MissingKind, RootUsage, ScanReport, TaskDraft,
+    TaskSeen,
 };
 use devdock_core::domain::ids::{MaterialId, ProjectId, RootId};
 use devdock_core::domain::material::LinkState;
@@ -176,6 +177,139 @@ async fn removal_deletes_exactly_what_the_preview_lists() {
     let usage = remove(&bench, &app, &inner, 1).await;
     assert_eq!((usage.projects, usage.bookmarks, usage.tasks), (1, 4, 1));
     assert_eq!((usage.reviews, usage.detached_bookmarks), (0, 0));
+}
+
+/// 预览之后做一件事，再按那份预览确认。清单已经不同，应当什么也不删。
+async fn outdated(bench: &Bench, app: &App, root: &RootId, what: &str, change: impl Future) {
+    let preview = app.preview_removal(root).await.unwrap();
+    change.await;
+    let before = Stored::read(bench);
+    let error = app.confirm_removal(root, preview.seen).await.unwrap_err();
+    assert_eq!(error.code, ErrorCode::Stale, "{what}");
+    assert_eq!(Stored::read(bench), before, "{what}");
+}
+
+#[tokio::test]
+async fn a_removal_confirmed_from_an_outdated_preview_deletes_nothing() {
+    let bench = Bench::new();
+    let head = bench.repo("App").commit("一", &[("a.txt", "1\n")]);
+    let shelf = bench.outside("书架");
+    for name in ["一起移除的", "后来添加的"] {
+        write(&shelf.join(name), "报告.md", "合成资料\n");
+    }
+    let app = bench.open();
+    let (work, project) = scan_allowing(&app, &bench.work(), "App").await;
+    let project = &project.id;
+    let shelf_root = add_root(&app, &shelf).await;
+    let added = app.attach_material(project, &shelf_root, "一起移除的", Some(head));
+    let added = added.await.unwrap();
+    task(&app, project).await;
+
+    // 其他工作区的书签用到这里的资料。
+    outdated(&bench, &app, &shelf_root, "新书签", async {
+        bookmark(&app, project, Some(&added)).await
+    })
+    .await;
+    let saved = app.overview().await.unwrap().bookmarks.remove(0);
+    outdated(&bench, &app, &shelf_root, "只改备注", async {
+        let draft = BookmarkDraft {
+            id: Some(saved.id.clone()),
+            project_id: project.clone(),
+            worktree_id: None,
+            material_id: Some(added.clone()),
+            file: Some("报告.md".into()),
+            task_id: None,
+            note: "换一句".into(),
+        };
+        app.save_bookmark(draft).await.unwrap()
+    })
+    .await;
+    outdated(&bench, &app, &shelf_root, "新资料", async {
+        let added = app.attach_material(project, &shelf_root, "后来添加的", None);
+        added.await.unwrap()
+    })
+    .await;
+    outdated(&bench, &app, &shelf_root, "改为忽略", async {
+        let link = material(&app, project, "一起移除的").await;
+        app.review_material(project, &added, seen(&link), ReviewDecision::Ignore)
+            .await
+            .unwrap()
+    })
+    .await;
+    outdated(
+        &bench,
+        &app,
+        &shelf_root,
+        "另一个工作区也包含它",
+        async { add_root(&app, &shelf.join("一起移除的")).await },
+    )
+    .await;
+
+    // 项目自己的记录。
+    outdated(&bench, &app, &work, "删除书签", async {
+        app.delete_bookmark(&saved.id).await.unwrap()
+    })
+    .await;
+    outdated(&bench, &app, &work, "修改任务", async {
+        let board = app.task_board(project).await.unwrap();
+        let current = &board.tasks[0];
+        let program = Program::Tool { name: "go".into() };
+        let draft = TaskDraft {
+            seen: Some(TaskSeen {
+                id: current.id.clone(),
+                revision: current.revision,
+            }),
+            project_id: project.clone(),
+            worktree_id: None,
+            name: "换个名称".into(),
+            spec: TaskSpec::new(TaskKind::Once, program, vec!["vet".into()]),
+        };
+        app.save_task(draft).await.unwrap()
+    })
+    .await;
+    outdated(&bench, &app, &work, "新项目", async {
+        bench.folder("新来的", &["go.mod"]);
+        scan(&app, &work).await
+    })
+    .await;
+
+    // 核对过现在的清单之后，移除的正是它。
+    remove(&bench, &app, &shelf_root, 0).await;
+    remove(&bench, &app, &work, 0).await;
+    let error = app.preview_removal(&work).await.unwrap_err();
+    assert_eq!(error.code, ErrorCode::NotFound);
+}
+
+#[tokio::test]
+async fn changes_outside_the_list_do_not_interrupt_a_removal() {
+    let bench = Bench::new();
+    let repo = bench.repo("App");
+    let head = repo.commit("一", &[("a.txt", "1\n")]);
+    let shelf = bench.outside("书架");
+    write(&shelf.join("资料"), "报告.md", "合成资料\n");
+    bench.folder("别的项目", &["go.mod"]);
+    let app = bench.open();
+    let (work, project) = scan_allowing(&app, &bench.work(), "App").await;
+    let shelf = add_root(&app, &shelf).await;
+    let project = &project.id;
+    let added = app.attach_material(project, &shelf, "资料", Some(head.clone()));
+    let added = added.await.unwrap();
+    bookmark(&app, project, Some(&added)).await;
+
+    let preview = app.preview_removal(&shelf).await.unwrap();
+    // 别的书签和任务，没有处理过的建议，重新扫描，以及只影响排列的变化。
+    bookmark(&app, project, None).await;
+    task(&app, project).await;
+    bench.folder(&format!("App-review-{}", short(&head)), &["报告.md"]);
+    scan(&app, &work).await;
+    scan(&app, &shelf).await;
+    app.open_project(&project_at(&app, "别的项目").await.id)
+        .await
+        .unwrap();
+    app.open_project(project).await.unwrap();
+    assert_eq!(app.preview_removal(&shelf).await.unwrap(), preview);
+    app.confirm_removal(&shelf, preview.seen).await.unwrap();
+    assert_eq!(app.roots().await.unwrap().len(), 1);
 }
 
 #[tokio::test]

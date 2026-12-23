@@ -9,6 +9,7 @@ use super::{
     ProjectStore, ScanWriter, StoreError, StoreResult, bookmarks, materials, relocate, tasks,
 };
 use crate::domain::catalog::{Catalog, GitAccess, Membership, Project, Root, Worktree};
+use crate::domain::fingerprint::Fingerprint;
 use crate::domain::ids::{ProjectId, RepositoryId, RootId, WorktreeId};
 use crate::domain::location::PathKey;
 use crate::domain::marker::Marker;
@@ -127,9 +128,11 @@ impl ProjectStore {
     }
 
     /// 从列表移除一个工作区及其全部记录，范围见 [`Catalog::removal`]。磁盘上的文件不受影响。
-    pub async fn remove_root(&self, id: &RootId) -> StoreResult<()> {
+    ///
+    /// 核对和删除在同一个事务里：会失去的记录和 `seen` 不一致时拒绝，什么也不改。
+    pub async fn remove_root(&self, id: &RootId, seen: Fingerprint) -> StoreResult<()> {
         let id = id.clone();
-        self.write(move |tx| remove_root(tx, &id)).await
+        self.write(move |tx| remove_root(tx, &id, &seen)).await
     }
 
     pub async fn projects(&self) -> StoreResult<Vec<Project>> {
@@ -420,8 +423,15 @@ fn all_worktrees(tx: &Transaction<'_>) -> StoreResult<Vec<Worktree>> {
     )
 }
 
-fn remove_root(tx: &Transaction<'_>, id: &RootId) -> StoreResult<()> {
-    let removal = catalog(tx)?.removal(id);
+fn remove_root(tx: &Transaction<'_>, id: &RootId, seen: &Fingerprint) -> StoreResult<()> {
+    let catalog = catalog(tx)?;
+    if catalog.root(id).is_none() {
+        return Err(StoreError::NotFound("工作区"));
+    }
+    let removal = catalog.removal(id);
+    if Fingerprint::of(&catalog.losses(&removal)) != *seen {
+        return Err(StoreError::Stale);
+    }
     // 先改挂要留下的。之后仍挂在这个工作区的，就是要移除的。
     for (project, root) in &removal.rehomed_projects {
         tx.execute(
@@ -461,10 +471,8 @@ fn remove_root(tx: &Transaction<'_>, id: &RootId) -> StoreResult<()> {
     ] {
         tx.execute(&statement, [id])?;
     }
-    require_one(
-        tx.execute("DELETE FROM roots WHERE id = ?1", [id])?,
-        "工作区",
-    )
+    tx.execute("DELETE FROM roots WHERE id = ?1", [id])?;
+    Ok(())
 }
 
 fn upsert_project(

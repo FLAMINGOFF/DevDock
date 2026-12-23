@@ -7,8 +7,11 @@ use super::{ProjectStore, StoreError, StoreResult};
 use crate::domain::ids::{MaterialId, ProjectId, RootId, WorktreeId};
 use crate::domain::location::PathKey;
 
-#[derive(Debug, Clone)]
+/// 核对过的改绑。写入时现状和核对时不同就拒绝。
+#[derive(Debug, Clone, Hash)]
 pub struct Relocation {
+    /// 核对时登记的位置。
+    pub from: PathKey,
     pub root_id: RootId,
     pub key: PathKey,
     pub display_path: String,
@@ -16,6 +19,8 @@ pub struct Relocation {
     pub common_dir: Option<PathKey>,
     /// 随项目一起移动的资料目录。
     pub materials: Vec<(MaterialId, RootId, PathKey, String)>,
+    /// 登记在新位置、会并进来的另一个项目。
+    pub merges: Option<ProjectId>,
 }
 
 impl ProjectStore {
@@ -56,6 +61,9 @@ impl ProjectStore {
 
 fn relocate_project(tx: &Transaction<'_>, id: &ProjectId, to: &Relocation) -> StoreResult<()> {
     let current = project(tx, id)?;
+    if current.key != to.from {
+        return Err(StoreError::Stale);
+    }
     let main = worktrees(tx, id)?
         .into_iter()
         .find(|tree| tree.key == current.key)
@@ -79,7 +87,11 @@ fn relocate_project(tx: &Transaction<'_>, id: &ProjectId, to: &Relocation) -> St
             |row| row.get(0),
         )
         .optional()?;
-    if let Some(other) = other.map(ProjectId::from) {
+    let other = other.map(ProjectId::from);
+    if other != to.merges {
+        return Err(StoreError::Stale);
+    }
+    if let Some(other) = other {
         let kept = main.as_ref().map(|main| (main, &to.key));
         absorb_repository(tx, &other, id, kept)?;
         absorb_card(tx, &other, id, main.as_ref())?;
