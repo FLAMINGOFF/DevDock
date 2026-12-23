@@ -52,6 +52,8 @@ impl ProjectStore {
     }
 
     /// 用户给 `project` 的一份资料指定了新位置。它从此算作手工添加的，重扫不会因为名称不合规则而收回。
+    ///
+    /// 新位置已经是另一份资料时，两份并成一份。两份各有决定、结果又不同，就拒绝，不替用户取舍。
     pub async fn relocate_material(
         &self,
         project: &ProjectId,
@@ -60,6 +62,12 @@ impl ProjectStore {
         let project = project.clone();
         self.write(move |tx| {
             tx.pragma_update(None, "defer_foreign_keys", true)?;
+            if decisions_differ(tx, &to)? {
+                return Err(StoreError::Conflict(
+                    "新位置已经是另一份资料。两份都处理过，而且结果不同。\
+                     请先对其中一份撤销确认或恢复建议，再改到这里。",
+                ));
+            }
             relocate_material(tx, &to)?;
             keep_as_manual(tx, &project, &to.id)
         })
@@ -216,6 +224,21 @@ fn keep_as_manual(
         [project.as_str(), material.as_str()],
     )?;
     Ok(())
+}
+
+/// 这份资料和登记在新位置的那一份，是否在同一个项目里有不同的决定。
+fn decisions_differ(tx: &Transaction<'_>, to: &MovedMaterial) -> StoreResult<bool> {
+    Ok(tx.query_row(
+        "SELECT EXISTS (
+           SELECT 1 FROM material_links own
+             JOIN material_links other ON other.project_id = own.project_id
+             JOIN materials there ON there.id = other.material_id
+           WHERE own.material_id = ?1 AND there.path_key = ?2 AND there.id <> ?1
+             AND own.state <> 'candidate' AND other.state <> 'candidate'
+             AND (own.state <> other.state OR own.full_oid IS NOT other.full_oid))",
+        [to.id.as_str(), to.key.as_str()],
+        |row| row.get(0),
+    )?)
 }
 
 fn relocate_material(tx: &Transaction<'_>, to: &MovedMaterial) -> StoreResult<()> {

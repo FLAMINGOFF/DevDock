@@ -426,6 +426,65 @@ async fn a_place_chosen_by_hand_is_not_taken_back() {
     settled(&[(second, true), ("评审资料", true)], "项目改名").await;
 }
 
+/// 指出新位置时，那里已经是同一个项目的另一份资料。两份各有决定时，不能悄悄丢掉其中一个。
+#[tokio::test]
+async fn a_material_does_not_replace_another_decision_at_its_new_place() {
+    let bench = Bench::new();
+    let repo = bench.repo("App");
+    let old = repo.commit("一", &[("a.txt", "1\n")]);
+    let new = repo.commit("二", &[("a.txt", "2\n")]);
+    let names = ["原来的", "现在的", "相同的"];
+    for name in names {
+        bench.folder(name, &["报告.md"]);
+    }
+    let app = bench.open();
+    let (root, project) = scan_allowing(&app, &bench.work(), "App").await;
+    let project = project.id;
+    let mut ids = Vec::new();
+    for (name, oid) in names.iter().zip([&old, &new, &old]) {
+        let added = app.attach_material(&project, &root, name, Some(oid.clone()));
+        ids.push(added.await.unwrap());
+    }
+    std::fs::remove_dir_all(bench.work().join("原来的")).unwrap();
+    let kept = async || {
+        let links = app.materials(&project).await.unwrap().into_iter();
+        let mut links: Vec<_> = links
+            .map(|link| (link.material_id, link.key.name().to_owned(), link.oid))
+            .collect();
+        links.sort_by_key(|(id, ..)| ids.iter().position(|known| known == id));
+        links
+    };
+    let before = kept().await;
+    let refused = async |label: &str| {
+        let moved = app.relocate_material(&project, &ids[0], &root, "现在的");
+        let error = moved.await.unwrap_err();
+        assert_eq!(error.code, ErrorCode::InvalidInput, "{label}");
+        assert_eq!(kept().await, before, "{label}");
+    };
+    refused("确认的版本不同").await;
+    review(&app, &project, "现在的", ReviewDecision::Ignore).await;
+    refused("一份确认，一份忽略").await;
+
+    // 撤销其中一份之后，留下的就是另一份的决定。
+    review(&app, &project, "现在的", ReviewDecision::Reopen).await;
+    let moved = app.relocate_material(&project, &ids[0], &root, "现在的");
+    moved.await.unwrap();
+    let link = material(&app, &project, "现在的").await;
+    assert_eq!(
+        (&link.material_id, link.state, &link.oid),
+        (&ids[0], LinkState::Confirmed, &Some(old.clone()))
+    );
+
+    // 两份的决定相同，合并不会丢掉什么。
+    std::fs::remove_dir_all(bench.work().join("现在的")).unwrap();
+    let moved = app.relocate_material(&project, &ids[0], &root, "相同的");
+    moved.await.unwrap();
+    assert_eq!(
+        kept().await,
+        [(ids[0].clone(), "相同的".to_owned(), Some(old))]
+    );
+}
+
 #[tokio::test]
 async fn a_moved_project_is_not_suggested_as_material() {
     let bench = Bench::new();
