@@ -1,0 +1,8 @@
+
+ RUN  v5.1.2 <LAB>/client/ui
+
+
+ Test Files  12 passed (12)
+      Tests  77 passed (77)
+   Start at  22:17:10
+   Duration  9.87s (environment 48%, tests 19%, setup 15%, transform 12%, import 6%)

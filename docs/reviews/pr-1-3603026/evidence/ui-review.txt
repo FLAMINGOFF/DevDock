@@ -1,0 +1,125 @@
+
+ RUN  v5.1.2 <LAB>/client/ui
+
+stderr | src/test/navigation.review.test.tsx > 上一项目的关联确认迟到，不能改掉现在项目已经选中的资料和文件
+ ❯ src/test/navigation.review.test.tsx (1 test | 1 failed) 441ms
+The tag <search> is unrecognized in this browser. If you meant to render a React component, start its name with an uppercase letter.
+   × 上一项目的关联确认迟到，不能改掉现在项目已经选中的资料和文件 440ms
+
+stderr | src/test/flows.review.test.tsx > 运行期间编辑就绪路径，原进程的成功结果不能标在新路径上
+The tag <search> is unrecognized in this browser. If you meant to render a React component, start its name with an uppercase letter.
+
+ ❯ src/test/flows.review.test.tsx (4 tests | 4 failed) 1176ms
+   × 运行期间编辑就绪路径，原进程的成功结果不能标在新路径上 640ms
+   × 直接保存默认选中的资料时应传递其编号 182ms
+   × 直接保存默认选中的任务时应传递其编号 213ms
+   × 新的搜索还在等待结果时按回车，不应打开上一轮命中的项目 140ms
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 5 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  src/test/flows.review.test.tsx > 运行期间编辑就绪路径，原进程的成功结果不能标在新路径上
+AssertionError: expected 'GET /other符合' not to contain '符合'
+
+Expected: "符合"
+Received: "GET /other符合"
+
+ ❯ src/test/flows.review.test.tsx:39:82
+     37|   await desk.tell({ kind: 'tasks', projectId: 'harbor' })
+     38|   await screen.findByRole('button', { name: /^启动演示新模板/ })
+     39|   expect(screen.queryByText('GET /other')?.closest('li')?.textContent …
+       |                                                                                  ^
+     40| })
+     41|
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/5]⎯
+
+ FAIL  src/test/flows.review.test.tsx > 直接保存默认选中的资料时应传递其编号
+AssertionError: expected { id: null, projectId: 'harbor', …(5) } to match object { materialId: 'review' }
+(6 matching properties omitted from actual)
+
+- Expected
++ Received
+
+  {
+-   "materialId": "review",
++   "materialId": null,
+  }
+
+ ❯ src/test/flows.review.test.tsx:56:46
+     54|   await user.click(within(screen.getByRole('dialog')).getByRole('butto…
+     55|   await waitFor(() => expect(desk.got('save_bookmark')).toHaveLength(1…
+     56|   expect(desk.got('save_bookmark')[0].draft).toMatchObject(
+       |                                              ^
+     57|     kind === '任务' ? { taskId: 'demo' } : { materialId: 'review' },
+     58|   )
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[2/5]⎯
+
+ FAIL  src/test/flows.review.test.tsx > 直接保存默认选中的任务时应传递其编号
+AssertionError: expected { id: null, projectId: 'harbor', …(5) } to match object { taskId: 'demo' }
+(6 matching properties omitted from actual)
+
+- Expected
++ Received
+
+  {
+-   "taskId": "demo",
++   "taskId": null,
+  }
+
+ ❯ src/test/flows.review.test.tsx:56:46
+     54|   await user.click(within(screen.getByRole('dialog')).getByRole('butto…
+     55|   await waitFor(() => expect(desk.got('save_bookmark')).toHaveLength(1…
+     56|   expect(desk.got('save_bookmark')[0].draft).toMatchObject(
+       |                                              ^
+     57|     kind === '任务' ? { taskId: 'demo' } : { materialId: 'review' },
+     58|   )
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[3/5]⎯
+
+ FAIL  src/test/flows.review.test.tsx > 新的搜索还在等待结果时按回车，不应打开上一轮命中的项目
+AssertionError: expected [ { space: 'local', …(1) } ] to deeply equal []
+
+- Expected
++ Received
+
+- []
++ [
++   {
++     "projectId": "harbor",
++     "space": "local",
++   },
++ ]
+
+ ❯ src/test/flows.review.test.tsx:80:36
+     78|   await user.keyboard('{Enter}')
+     79|   pending.resolve({ hits: [], incomplete: false })
+     80|   expect(desk.got('open_project')).toEqual([])
+       |                                    ^
+     81| })
+     82|
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[4/5]⎯
+
+ FAIL  src/test/navigation.review.test.tsx > 上一项目的关联确认迟到，不能改掉现在项目已经选中的资料和文件
+Error: expect(element).toHaveTextContent()
+
+Expected element to have text content:
+  草地第二轮
+Received:
+  草地第一轮
+ ❯ src/test/navigation.review.test.tsx:49:68
+     47|   })
+     48|   // 使用同名文件，确保没有在另一份资料下重新打开它。
+     49|   expect(within(screen.getByRole('article')).getByRole('heading')).toH…
+       |                                                                    ^
+     50|   expect(screen.getByText('第二轮正文')).toBeVisible()
+     51|   expect(desk.got('preview_file').map(call => call.target.materialId))…
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[5/5]⎯
+
+
+ Test Files  2 failed (2)
+      Tests  5 failed (5)
+   Start at  22:17:20
+   Duration  3.44s (environment 42%, tests 29%, import 10%, setup 10%, transform 9%)

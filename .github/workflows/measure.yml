@@ -1,0 +1,51 @@
+name: 性能测量
+
+# 只报告数字，不影响合并。改动了测量脚本的拉取请求会自动运行，其余时候手动运行。
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - .github/workflows/measure.yml
+      - tests/desktop/measure.mjs
+
+permissions:
+  contents: read
+
+concurrency:
+  group: measure-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: never
+  RUST_VERSION: 1.97.0
+  NODE_VERSION: 22
+
+jobs:
+  measure:
+    name: 性能测量
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+      - name: 安装 Rust
+        run: |
+          rustup toolchain install ${{ env.RUST_VERSION }} --profile minimal
+          rustup default ${{ env.RUST_VERSION }}
+      - run: npm ci
+      # 与正式版同样优化，只多出一个供驱动连接的调试端口。
+      - name: 构建桌面版
+        run: node .github/report.mjs 桌面版构建 node node_modules/@tauri-apps/cli/tauri.js build --no-bundle --ci
+        env:
+          CARGO_PROFILE_RELEASE_DEBUG_ASSERTIONS: true
+      - name: 构建测试用到的程序
+        run: cargo build --locked --manifest-path src-tauri/Cargo.toml --example scan --bin harbor-demo
+      - name: 下载 WebView2 的驱动
+        run: .github/webdriver.ps1
+      - name: 测量
+        run: node .github/report.mjs 性能测量 node tests/desktop/measure.mjs
+        env:
+          DEVDOCK_PROGRAM: ${{ github.workspace }}\src-tauri\target\release\devdock.exe

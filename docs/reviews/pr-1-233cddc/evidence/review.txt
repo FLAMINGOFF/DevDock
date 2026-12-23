@@ -1,0 +1,52 @@
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.72s
+   Compiling devdock v0.1.0 (<CHECKOUT>\src-tauri)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 6.28s
+     Running tests\review_m0.rs (<LAB>/target\debug\deps\review_m0-d6148f239deee54a.exe)
+
+running 18 tests
+test cancelled_at_last_progress_is_not_complete ... ok
+test cli_rejects_ambiguous_project_names ... ok
+test case_rename_preserves_worktree_id ... ok
+test additional_root_syncs_existing_owner ... ok
+test control_staged_and_unstaged_same_path_counts_once ... ok
+test control_independent_clones_stay_distinct ... ok
+test future_db_is_rejected_without_persistent_changes ... ok
+test negative_db_version_returns_error_without_panicking ... ok
+test damaged_neighbor_does_not_hide_healthy_material ... ok
+test overlapping_root_keeps_project_visible ... ok
+test deleted_from_index_but_present_counts_once ... ok
+test new_project_does_not_remain_a_material_candidate ... ok
+test replacement_repository_is_not_the_old_tree ... ok
+test separate_git_metadata_uses_actual_working_directory ... ok
+test registering_sample_preserves_existing_project_preferences ... ok
+test stale_single_refresh_does_not_prune_new_tree ... ok
+test untracked_files_are_counted_as_files ... ok
+test stale_neighbor_does_not_hide_healthy_material ... ok
+
+test result: ok. 18 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 7.71s
+
+     Running tests\review_material.rs (<LAB>/target\debug\deps\review_material-37de31685991c8fe.exe)
+
+running 3 tests
+test manual_pending_material_with_a_date_survives_rescan ... ok
+test task_saved_before_git_access_can_be_bookmarked_in_same_main_directory ... ok
+test removing_a_material_root_previews_cross_root_review_loss ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.19s
+
+     Running tests\review_run.rs (<LAB>/target\debug\deps\review_run-aaf767ce4427b4f1.exe)
+
+running 2 tests
+test failed_relaunch_cannot_show_the_previous_success_log ... ok
+test transient_writer_lock_cannot_leave_a_finished_task_undeletable ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.45s
+
+     Running tests\review_upgrade.rs (<LAB>/target\debug\deps\review_upgrade-a91043f567fac70b.exe)
+
+running 1 test
+test a_v1_placeholder_task_does_not_block_the_entire_overview ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.22s
+
+补充用例全部通过，共 24 个。

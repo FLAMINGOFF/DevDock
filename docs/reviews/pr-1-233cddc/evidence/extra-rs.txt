@@ -1,0 +1,73 @@
+   Compiling devdock v0.1.0 (<LAB>\cases\src-tauri)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 19.51s
+     Running tests\extra_data.rs (<LAB>/target\debug\deps\extra_data-868580e36f0b4621.exe)
+
+running 4 tests
+test a_manual_project_is_also_visible_when_it_is_the_inner_workspace_itself ... FAILED
+test a_partial_scan_must_not_replace_the_last_complete_scan_time ... FAILED
+test a_bookmarked_external_worktree_should_not_be_counted_twice_after_removal ... FAILED
+test late_refresh_cannot_turn_an_already_registered_project_back_into_a_suggestion ... FAILED
+
+failures:
+
+---- a_manual_project_is_also_visible_when_it_is_the_inner_workspace_itself stdout ----
+
+thread 'a_manual_project_is_also_visible_when_it_is_the_inner_workspace_itself' (33264) panicked at tests\extra_data.rs:114:5:
+inner workspace omits the manually registered root project: ScanReport { root_id: RootId("01a29e54-5a07-7198-ba26-bbd777e7617d"), generation: 1, finished_ms: 1800000000001, completeness: Complete, projects: [], linked: [], folders: [], skipped: [], missing: [], issues: [] }
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- a_partial_scan_must_not_replace_the_last_complete_scan_time stdout ----
+
+thread 'a_partial_scan_must_not_replace_the_last_complete_scan_time' (37644) panicked at tests\extra_data.rs:138:5:
+assertion `left == right` failed: partial scan shown in the UI as the last complete scan
+  left: Some(1800000060003)
+ right: Some(1800000000000)
+
+---- a_bookmarked_external_worktree_should_not_be_counted_twice_after_removal stdout ----
+
+thread 'a_bookmarked_external_worktree_should_not_be_counted_twice_after_removal' (32332) panicked at tests\extra_data.rs:96:5:
+assertion `left == right` failed: one worktree shown twice, inside=1, outside=1
+  left: (1, 1)
+ right: (0, 1)
+
+---- late_refresh_cannot_turn_an_already_registered_project_back_into_a_suggestion stdout ----
+
+thread 'late_refresh_cannot_turn_an_already_registered_project_back_into_a_suggestion' (32764) panicked at tests\extra_data.rs:37:5:
+late refresh re-created withdrawn automatic material: [MaterialLink { material_id: MaterialId("01a29e54-6294-73eb-8a8a-5e4d21a0ce80"), project_id: ProjectId("01a29e54-6052-75f5-a164-f08cde65f515"), root_id: RootId("01a29e54-604e-76ba-94ac-c42fa530b3e1"), key: PathKey("<LAB>\\fixtures\\.tmpX3jDap\\work\\App-review-34ecc33"), display_path: "<LAB>\\fixtures\\.tmpX3jDap\\work\\App-review-34ecc33", hint: "34ecc33", oid: Some(Oid("34ecc33a36dacccbbcd4df34bb72a1e463d3bc61")), state: Candidate, manual: false }]
+
+
+failures:
+    a_bookmarked_external_worktree_should_not_be_counted_twice_after_removal
+    a_manual_project_is_also_visible_when_it_is_the_inner_workspace_itself
+    a_partial_scan_must_not_replace_the_last_complete_scan_time
+    late_refresh_cannot_turn_an_already_registered_project_back_into_a_suggestion
+
+test result: FAILED. 0 passed; 4 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.04s
+
+error: test failed, to rerun pass `--test extra_data`
+     Running tests\extra_tasks.rs (<LAB>/target\debug\deps\extra_tasks-39fab970c598a86f.exe)
+
+running 1 test
+test a_clock_correction_does_not_make_an_older_success_the_latest_result ... FAILED
+
+failures:
+
+---- a_clock_correction_does_not_make_an_older_success_the_latest_result stdout ----
+first=RunId("01a29e54-6644-761f-b97f-f3b843adc697"), displayed=Some(RunId("01a29e54-6644-761f-b97f-f3b843adc697")), history=[RunSummary { id: RunId("01a29e54-6644-761f-b97f-f3b843adc697"), task_name: "review", task_revision: 1, directory: "<LAB>\\fixtures\\.tmpUH6Lyb\\work\\Harbor", started_ms: 1800000000003, end: Some(RunEnd { ended_ms: 1800000000004, outcome: Succeeded, exit_code: Some(0), error: None }), has_output: true }, RunSummary { id: RunId("01a29e54-66d0-7165-97bf-225be02a551e"), task_name: "review", task_revision: 1, directory: "<LAB>\\fixtures\\.tmpUH6Lyb\\work\\Harbor", started_ms: 1799999940007, end: Some(RunEnd { ended_ms: 1799999940008, outcome: Failed, exit_code: None, error: Some(LaunchFailed) }), has_output: false }]
+
+thread 'a_clock_correction_does_not_make_an_older_success_the_latest_result' (39784) panicked at tests\extra_tasks.rs:102:5:
+assertion `left != right` failed: the first success still occupies the latest slot after a failed relaunch
+  left: RunId("01a29e54-6644-761f-b97f-f3b843adc697")
+ right: RunId("01a29e54-6644-761f-b97f-f3b843adc697")
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    a_clock_correction_does_not_make_an_older_success_the_latest_result
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.22s
+
+error: test failed, to rerun pass `--test extra_tasks`
+error: 2 targets failed:
+    `--test extra_data`
+    `--test extra_tasks`

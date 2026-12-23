@@ -1,0 +1,48 @@
+name: 报告问题
+description: 出错、结果不对，或界面上的说明帮不上忙
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        先看一眼[故障排查](https://github.com/FLAMINGOFF/DevDock/blob/main/docs/troubleshooting.md)，常见情况都在里面。
+
+        这里的内容任何人都能看到。项目名、用户名、路径、代码和报告正文请换成虚构的写法，截图也请先遮住。能用「打开样例」重现最好。
+  - type: textarea
+    id: steps
+    attributes:
+      label: 操作步骤
+      placeholder: |
+        1. 打开样例，进入 HarborAPI
+        2. 在「任务与服务」里启动演示服务
+        3. …
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: 看到了什么，本来应该是什么
+      description: 界面上有提示时，请照抄原文。
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: DevDock 版本或提交号
+      placeholder: 0.1.0
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: Windows 版本
+      description: 按 Win+R，运行 winver 查看。
+      placeholder: Windows 11 24H2（26100）
+    validations:
+      required: true
+  - type: input
+    id: git
+    attributes:
+      label: Git 版本
+      description: 与 Git 无关的问题可以不填。
+      placeholder: 2.47.1

@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="164" height="314" viewBox="0 0 164 314">
+  <!-- 安装向导左侧的图。NSIS 只接受 BMP，改动后先导出同样大小的 PNG，再执行
+       magick sidebar.png -colors 16 -type palette BMP3:sidebar.bmp -->
+  <rect width="164" height="314" fill="#2b52cc"/>
+  <g fill="none" stroke="#fff" stroke-linejoin="round" stroke-linecap="round">
+    <path d="m6 10 8-4 8 4-8 4zM6 14l8 4 8-4M6 18l8 4 8-4" stroke-width="1.8" transform="translate(40 60) scale(3)"/>
+    <path d="m6 10 8-4 8 4-8 4zM6 14l8 4 8-4M6 18l8 4 8-4" stroke-width=".7" stroke-opacity=".22" transform="translate(-62 122) scale(9)"/>
+  </g>
+</svg>

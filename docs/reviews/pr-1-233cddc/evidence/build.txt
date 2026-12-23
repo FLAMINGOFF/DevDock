@@ -1,0 +1,13 @@
+tsc -p ui exit 0
+tsc with extra tests exit 0
+Vite build exit 0
+vite v8.4.5 building client environment for production...
+transforming...
+✓ 116 modules transformed.
+rendering chunks...
+computing gzip size...
+ui/dist/index.html                   0.44 kB │ gzip:   0.28 kB
+ui/dist/assets/index-CT9qEYBS.css   12.55 kB │ gzip:   3.61 kB
+ui/dist/assets/index-BEnhml5S.js   364.71 kB │ gzip: 112.81 kB
+
+✓ built in 264ms

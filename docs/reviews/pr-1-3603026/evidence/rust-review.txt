@@ -1,0 +1,223 @@
+   Compiling devdock v0.1.0 (<LAB>\probes\src-tauri)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 4.05s
+     Running tests\review_m0.rs (<LAB>/target\debug\deps\review_m0-d6148f239deee54a.exe)
+
+running 18 tests
+test cancelled_at_last_progress_is_not_complete ... FAILED
+test additional_root_syncs_existing_owner ... FAILED
+test case_rename_preserves_worktree_id ... ok
+test cli_rejects_ambiguous_project_names ... FAILED
+test control_staged_and_unstaged_same_path_counts_once ... ok
+test control_independent_clones_stay_distinct ... ok
+test future_db_is_rejected_without_persistent_changes ... FAILED
+test negative_db_version_returns_error_without_panicking ... FAILED
+test deleted_from_index_but_present_counts_once ... FAILED
+test overlapping_root_keeps_project_visible ... FAILED
+test damaged_neighbor_does_not_hide_healthy_material ... FAILED
+test new_project_does_not_remain_a_material_candidate ... FAILED
+test separate_git_metadata_uses_actual_working_directory ... ok
+test replacement_repository_is_not_the_old_tree ... ok
+test registering_sample_preserves_existing_project_preferences ... FAILED
+test stale_neighbor_does_not_hide_healthy_material ... ok
+test stale_single_refresh_does_not_prune_new_tree ... FAILED
+test untracked_files_are_counted_as_files ... FAILED
+
+failures:
+
+---- cancelled_at_last_progress_is_not_complete stdout ----
+
+thread 'cancelled_at_last_progress_is_not_complete' (39592) panicked at tests\review_m0.rs:235:5:
+assertion `left == right` failed
+  left: Complete
+ right: Cancelled
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- additional_root_syncs_existing_owner stdout ----
+
+thread 'additional_root_syncs_existing_owner' (33028) panicked at tests\review_m0.rs:208:5:
+assertion `left == right` failed: missing worktree after adding second root: ScanReport { root_id: RootId("01a29d7c-e867-733c-b470-41c24c87e0ab"), generation: 1, finished_ms: 1800000000002, completeness: Complete, projects: [], folders: [], skipped: [], missing: [], issues: [] }
+  left: 1
+ right: 2
+
+---- cli_rejects_ambiguous_project_names stdout ----
+
+thread 'cli_rejects_ambiguous_project_names' (27224) panicked at tests\review_m0.rs:73:5:
+ambiguous --allow accepted: 工作区 <LAB>\fixtures\.tmpfWoccU\work（Complete）
+
+App  [Git]  已允许 Git 查询
+  工作树  cb9e75e  main  <LAB>\fixtures\.tmpfWoccU\work\one\App
+
+App  [Git]  已允许 Git 查询
+  工作树  9864c66  main  <LAB>\fixtures\.tmpfWoccU\work\two\App
+
+普通目录
+  one
+  two
+已跳过
+
+
+---- future_db_is_rejected_without_persistent_changes stdout ----
+
+thread 'future_db_is_rejected_without_persistent_changes' (21500) panicked at tests\review_m0.rs:110:5:
+assertion `left == right` failed
+  left: "wal"
+ right: "delete"
+
+---- negative_db_version_returns_error_without_panicking stdout ----
+
+thread 'negative_db_version_returns_error_without_panicking' (10528) panicked at src\adapters\sqlite\migrate.rs:24:23:
+range start index 18446744073709551615 out of range for slice of length 2
+
+---- deleted_from_index_but_present_counts_once stdout ----
+
+thread 'deleted_from_index_but_present_counts_once' (17228) panicked at tests\review_m0.rs:249:5:
+assertion `left == right` failed: [LocalFile { path: "a.txt", old_path: None, staged: Some(LocalChange { kind: Deleted, lines: Some(LineCount { added: 0, deleted: 1 }) }), unstaged: None, untracked: false, conflicted: false }, LocalFile { path: "a.txt", old_path: None, staged: None, unstaged: None, untracked: true, conflicted: false }]
+  left: (2, 1, 1)
+ right: (1, 1, 1)
+
+---- overlapping_root_keeps_project_visible stdout ----
+
+thread 'overlapping_root_keeps_project_visible' (8540) panicked at tests\review_m0.rs:188:5:
+assertion `left == right` failed: nested root missing project: ScanReport { root_id: RootId("01a29d7c-f084-771c-bed4-0837f525e39a"), generation: 1, finished_ms: 1800000000001, completeness: Complete, projects: [], folders: [], skipped: [], missing: [], issues: [] }
+  left: 0
+ right: 1
+
+---- damaged_neighbor_does_not_hide_healthy_material stdout ----
+
+thread 'damaged_neighbor_does_not_hide_healthy_material' (25340) panicked at tests\review_m0.rs:387:5:
+assertion `left == right` failed: issues: [Issue { rel: "Other", code: NotARepository, message: "这个目录不是有效的 Git 仓库，或仓库数据已损坏。" }, Issue { rel: "", code: NotARepository, message: "这个目录不是有效的 Git 仓库，或仓库数据已损坏。" }]
+  left: 0
+ right: 1
+
+---- new_project_does_not_remain_a_material_candidate stdout ----
+
+thread 'new_project_does_not_remain_a_material_candidate' (31116) panicked at tests\review_m0.rs:341:5:
+new project still offered as a material
+
+---- registering_sample_preserves_existing_project_preferences stdout ----
+
+thread 'registering_sample_preserves_existing_project_preferences' (20740) panicked at tests\review_m0.rs:92:5:
+assertion `left == right` failed
+  left: Allowed
+ right: Denied
+
+---- stale_single_refresh_does_not_prune_new_tree stdout ----
+
+thread 'stale_single_refresh_does_not_prune_new_tree' (6832) panicked at tests\review_m0.rs:172:5:
+assertion `left == right` failed: stale refresh pruned the newly indexed tree
+  left: 1
+ right: 2
+
+---- untracked_files_are_counted_as_files stdout ----
+
+thread 'untracked_files_are_counted_as_files' (38008) panicked at tests\review_m0.rs:272:5:
+assertion `left == right` failed: [LocalFile { path: "new/", old_path: None, staged: None, unstaged: None, untracked: true, conflicted: false }]
+  left: 1
+ right: 2
+
+
+failures:
+    additional_root_syncs_existing_owner
+    cancelled_at_last_progress_is_not_complete
+    cli_rejects_ambiguous_project_names
+    damaged_neighbor_does_not_hide_healthy_material
+    deleted_from_index_but_present_counts_once
+    future_db_is_rejected_without_persistent_changes
+    negative_db_version_returns_error_without_panicking
+    new_project_does_not_remain_a_material_candidate
+    overlapping_root_keeps_project_visible
+    registering_sample_preserves_existing_project_preferences
+    stale_single_refresh_does_not_prune_new_tree
+    untracked_files_are_counted_as_files
+
+test result: FAILED. 6 passed; 12 failed; 0 ignored; 0 measured; 0 filtered out; finished in 6.00s
+
+error: test failed, to rerun pass `--test review_m0`
+     Running tests\review_material.rs (<LAB>/target\debug\deps\review_material-37de31685991c8fe.exe)
+
+running 3 tests
+test task_saved_before_git_access_can_be_bookmarked_in_same_main_directory ... FAILED
+test manual_pending_material_with_a_date_survives_rescan ... FAILED
+test removing_a_material_root_previews_cross_root_review_loss ... FAILED
+
+failures:
+
+---- task_saved_before_git_access_can_be_bookmarked_in_same_main_directory stdout ----
+
+thread 'task_saved_before_git_access_can_be_bookmarked_in_same_main_directory' (27628) panicked at tests\review_material.rs:125:10:
+the main worktree and project root point to the same directory: AppError { code: InvalidInput, message: "任务绑定的目录和要保存的目录不同。", retryable: false, context: {} }
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- manual_pending_material_with_a_date_survives_rescan stdout ----
+
+thread 'manual_pending_material_with_a_date_survives_rescan' (37504) panicked at tests\review_material.rs:73:5:
+manual attachment disappeared after scanning: []
+
+---- removing_a_material_root_previews_cross_root_review_loss stdout ----
+
+thread 'removing_a_material_root_previews_cross_root_review_loss' (30856) panicked at tests\review_material.rs:42:5:
+assertion `left == right` failed: removal preview RootUsage { projects: 0, bookmarks: 0, tasks: 0, reviews: 0 }, remaining bookmark file None
+  left: 0
+ right: 1
+
+
+failures:
+    manual_pending_material_with_a_date_survives_rescan
+    removing_a_material_root_previews_cross_root_review_loss
+    task_saved_before_git_access_can_be_bookmarked_in_same_main_directory
+
+test result: FAILED. 0 passed; 3 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.01s
+
+error: test failed, to rerun pass `--test review_material`
+     Running tests\review_run.rs (<LAB>/target\debug\deps\review_run-aaf767ce4427b4f1.exe)
+
+running 2 tests
+test failed_relaunch_cannot_show_the_previous_success_log ... FAILED
+test transient_writer_lock_cannot_leave_a_finished_task_undeletable ... FAILED
+
+failures:
+
+---- failed_relaunch_cannot_show_the_previous_success_log stdout ----
+
+thread 'failed_relaunch_cannot_show_the_previous_success_log' (18424) panicked at tests\review_run.rs:86:5:
+newest failed launch RunId("01a29d7d-01dc-711d-b892-a00f7b90105b") is paired with the previous success log Some(RunId("01a29d7d-012a-71d1-9ff6-8c776d1343a4"))
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- transient_writer_lock_cannot_leave_a_finished_task_undeletable stdout ----
+
+thread 'transient_writer_lock_cannot_leave_a_finished_task_undeletable' (16036) panicked at tests\review_run.rs:111:5:
+writer lock released and task stopped, but history end=None and delete_task=Err(AppError { code: RunActive, message: "还有任务在运行。请先停止它。", retryable: false, context: {} })
+
+
+failures:
+    failed_relaunch_cannot_show_the_previous_success_log
+    transient_writer_lock_cannot_leave_a_finished_task_undeletable
+
+test result: FAILED. 0 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.43s
+
+error: test failed, to rerun pass `--test review_run`
+     Running tests\review_upgrade.rs (<LAB>/target\debug\deps\review_upgrade-a91043f567fac70b.exe)
+
+running 1 test
+test a_v1_placeholder_task_does_not_block_the_entire_overview ... FAILED
+
+failures:
+
+---- a_v1_placeholder_task_does_not_block_the_entire_overview stdout ----
+
+thread 'a_v1_placeholder_task_does_not_block_the_entire_overview' (22920) panicked at tests\review_upgrade.rs:38:13:
+v1 database after upgrade, placeholder task = true, overview failed: AppError { code: StoreFailed, message: "本地数据读写失败：Conversion error from type Text at index: 0, spec_json", retryable: true, context: {} }
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    a_v1_placeholder_task_does_not_block_the_entire_overview
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.15s
+
+error: test failed, to rerun pass `--test review_upgrade`
+error: 4 targets failed:
+    `--test review_m0`
+    `--test review_material`
+    `--test review_run`
+    `--test review_upgrade`
