@@ -18,6 +18,13 @@ test('时钟回拨时不显示负数', () => {
   expect(ago(at(2026, 6, 15, 12, 5), at(2026, 6, 15, 12, 0))).toBe('刚刚')
 })
 
+test('回拨得多时照实写出记下的时间，不说成刚刚', () => {
+  const now = at(2026, 6, 15, 12, 0)
+  expect(ago(at(2026, 6, 15, 15, 30), now)).toBe('今天 15:30')
+  expect(ago(at(2026, 6, 16, 12, 5), now)).toBe('7月16日')
+  expect(ago(at(2027, 0, 2, 8, 0), now)).toBe('2027年1月2日')
+})
+
 test('数量和大小', () => {
   expect(count(1024)).toBe('1,024')
   expect([1023, 1024, 1536, 5 * 1024 * 1024].map(fileSize)).toEqual([

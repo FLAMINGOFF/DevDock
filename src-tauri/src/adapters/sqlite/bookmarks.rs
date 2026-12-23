@@ -25,8 +25,9 @@ impl ProjectStore {
             tx.execute(
                 "INSERT INTO bookmarks (id, project_id, worktree_id, cwd_display_path,
                    material_id, material_display_path, material_oid, material_relpath,
-                   head_oid, note, saved_ms, task_id, task_revision)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
+                   head_oid, note, saved_ms, task_id, task_revision, saved_seq)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13,
+                   (SELECT coalesce(max(saved_seq), 0) + 1 FROM bookmarks))
                  ON CONFLICT(id) DO UPDATE SET project_id = excluded.project_id,
                    worktree_id = excluded.worktree_id,
                    cwd_display_path = excluded.cwd_display_path,
@@ -36,7 +37,7 @@ impl ProjectStore {
                    material_relpath = excluded.material_relpath,
                    head_oid = excluded.head_oid, note = excluded.note,
                    saved_ms = excluded.saved_ms, task_id = excluded.task_id,
-                   task_revision = excluded.task_revision",
+                   task_revision = excluded.task_revision, saved_seq = excluded.saved_seq",
                 params![
                     item.id.as_str(),
                     item.project_id.as_str(),
@@ -97,10 +98,11 @@ const SELECT_BOOKMARK: &str = "SELECT id, project_id, worktree_id, cwd_display_p
     material_id, material_display_path, material_oid, material_relpath, head_oid, note, saved_ms,
     task_id, task_revision FROM bookmarks";
 
+/// 最后保存的在前。先后以保存时的序号为准，系统时间可能被调回，`saved_ms` 只用来显示。
 pub(super) fn all(tx: &Transaction<'_>) -> StoreResult<Vec<Bookmark>> {
     collect(
         tx,
-        &format!("{SELECT_BOOKMARK} ORDER BY saved_ms DESC, id"),
+        &format!("{SELECT_BOOKMARK} ORDER BY saved_seq DESC"),
         [],
         bookmark_from_row,
     )

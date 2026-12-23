@@ -7,10 +7,11 @@ use rusqlite::Connection;
 use super::{StoreError, StoreResult};
 
 /// 下标加一即版本号。已经发布的步骤不得修改，只能追加。
-const STEPS: [&str; 3] = [
+const STEPS: [&str; 4] = [
     include_str!("../../../../docs/schema.sql"),
     include_str!("../../../migrations/0002_local_preferences.sql"),
     include_str!("../../../migrations/0003_manual_materials.sql"),
+    include_str!("../../../migrations/0004_recorded_order.sql"),
 ];
 
 /// 文件现在的版本，新文件为 0。不认识的版本一律拒绝，这一步只读取，不改动文件。
@@ -271,6 +272,67 @@ mod tests {
             assert_eq!(text(&backup, sql), cases.len().to_string());
             assert!(backup.prepare("SELECT manual FROM material_links").is_err());
         }
+    }
+
+    #[test]
+    fn earlier_records_keep_their_order() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("devdock.sqlite3");
+        let mut connection = Connection::open(&file).unwrap();
+        for step in &STEPS[..3] {
+            connection.execute_batch(step).unwrap();
+        }
+        connection
+            .execute_batch(
+                "INSERT INTO roots (id, path_key, display_path) VALUES ('r', '/w', '/w');
+                 INSERT INTO projects (id, root_id, path_key, display_path, name, last_opened_ms)
+                   VALUES ('p', 'r', '/w/p', '/w/p', 'p', 20),
+                     ('never', 'r', '/w/n', '/w/n', 'n', NULL),
+                     ('last', 'r', '/w/q', '/w/q', 'q', 90),
+                     ('tie-b', 'r', '/w/b', '/w/b', 'B', 50),
+                     ('tie-c', 'r', '/w/c', '/w/c', 'c', 50),
+                     ('tie-a', 'r', '/w/a', '/w/a', 'a', 50);
+                 INSERT INTO tasks (id, project_id, name, spec_json)
+                   VALUES ('test', 'p', '测试', '{}'), ('serve', 'p', '服务', '{}');
+                 -- 第三次运行之前，系统时间往回调过。编号里的时间也跟着变小。
+                 INSERT INTO runs (id, project_id, task_id, task_revision, task_name,
+                     cwd_display_path, started_ms, ended_ms, outcome)
+                   VALUES ('b', 'p', 'test', 1, '测试', '/w/p', 100, 110, 'succeeded'),
+                     ('c', 'p', 'test', 1, '测试', '/w/p', 200, 210, 'succeeded'),
+                     ('a', 'p', 'test', 1, '测试', '/w/p', 50, 60, 'failed'),
+                     ('aa', 'p', 'serve', 1, '服务', '/w/p', 70, NULL, NULL);
+                 INSERT INTO bookmarks (id, project_id, cwd_display_path, note, saved_ms)
+                   VALUES ('oldest', 'p', '/w/p', '一', 10), ('newest', 'p', '/w/p', '二', 30),
+                     ('tie-2', 'p', '/w/p', '三', 20), ('tie-1', 'p', '/w/p', '四', 20);",
+            )
+            .unwrap();
+        run(&mut connection, Some(&file)).unwrap();
+
+        let listed = |table: &str, order: &str| {
+            let sql = format!(
+                "SELECT group_concat(id || ' ' || {order}, ', ')
+                 FROM (SELECT id, {order} FROM {table} ORDER BY {order} DESC)"
+            );
+            text(&connection, &sql)
+        };
+        // 运行按写入的先后，其余沿用升级之前的排列。
+        assert_eq!(listed("runs", "started_seq"), "aa 4, a 3, c 2, b 1");
+        assert_eq!(
+            listed("bookmarks", "saved_seq"),
+            "newest 4, tie-1 3, tie-2 2, oldest 1"
+        );
+        assert_eq!(
+            listed("projects", "last_opened_seq"),
+            "last 5, tie-a 4, tie-b 3, tie-c 2, p 1, never 0"
+        );
+        // 时间照旧。
+        let times =
+            "SELECT group_concat(started_ms) FROM (SELECT started_ms FROM runs ORDER BY rowid)";
+        assert_eq!(text(&connection, times), "100,200,50,70");
+        let backup = Connection::open(backup_path(&file, 3)).unwrap();
+        assert_eq!(version(&backup).unwrap(), 3);
+        assert!(backup.prepare("SELECT started_seq FROM runs").is_err());
+        assert_eq!(text(&backup, times), "100,200,50,70");
     }
 
     #[test]

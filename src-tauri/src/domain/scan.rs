@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
-use super::ids::ProjectId;
+use super::ids::{ProjectId, WorktreeId};
 use super::location::PathKey;
 
 /// 一轮扫描的凭据。新一轮开始后旧凭据立即失效，迟到的结果因此写不进去。
@@ -48,12 +48,14 @@ pub enum Subject {
     Project(ProjectId),
     /// 项目旁边有哪些资料候选。
     Materials(ProjectId),
+    /// 工作树现在的分支与 HEAD。
+    Worktree(WorktreeId),
 }
 
-/// 给每次读取发序号。扫描、单个项目的刷新和重新许可共用同一组序号。
+/// 给每次读取发序号。扫描、单个项目的刷新、重新许可和查看改动共用同一组序号。
 ///
 /// 先开始的读取可能后结束。它看到的是较早的磁盘，写入前用序号认出来，就不会盖掉、更不会清理
-/// 后来登记的内容。
+/// 后来登记的内容。先后不看系统时间，它可能被调回。
 #[derive(Debug, Default)]
 pub struct Readings {
     last: AtomicU64,

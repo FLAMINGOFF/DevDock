@@ -337,7 +337,7 @@ impl App {
         worktree: &WorktreeId,
         scope: &GitScope,
     ) -> AppResult<(WorktreeStatus, i64)> {
-        let checked_ms = self.clock.now_ms();
+        let (reading, checked_ms) = (self.readings.begin(), self.clock.now_ms());
         let status = self.git().status(&scope.dir).await?;
         let before = self.store.worktree(worktree).await?;
         self.store
@@ -346,6 +346,7 @@ impl App {
                 status.branch.clone(),
                 status.head.clone(),
                 checked_ms,
+                &reading,
             )
             .await?;
         if (&before.head, &before.branch) != (&status.head, &status.branch) {

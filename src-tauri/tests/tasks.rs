@@ -596,6 +596,11 @@ async fn anything_that_changed_after_the_preview_needs_another_look() {
     harbor.bench.advance(Duration::from_secs(6 * 60));
     assert_eq!(code(start(WINDOW, old).await), ErrorCode::PlanChanged);
 
+    // 系统时间往回调过，说不清过了多久，不能让它一直有效。
+    let old = plan().await;
+    harbor.bench.turn_back(Duration::from_secs(60 * 60));
+    assert_eq!(code(start(WINDOW, old).await), ErrorCode::PlanChanged);
+
     let old = plan().await;
     plan().await;
     assert_eq!(code(start(WINDOW, old).await), ErrorCode::PlanChanged);

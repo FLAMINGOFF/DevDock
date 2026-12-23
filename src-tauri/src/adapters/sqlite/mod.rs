@@ -269,14 +269,14 @@ mod tests {
     #[test]
     fn files_with_an_unknown_version_are_left_exactly_as_they_were() {
         for journal in ["DELETE", "WAL"] {
-            for version in [99, 4, -1, -7] {
+            for version in [99, 5, -1, -7] {
                 let dir = tempfile::tempdir().unwrap();
                 let file = closed_file(dir.path(), version, journal);
                 let before = contents(dir.path());
                 let refused = ProjectStore::open(&file).err().unwrap();
                 match refused {
                     StoreError::TooNew { found, supported } => {
-                        assert_eq!((found, supported), (version, 3));
+                        assert_eq!((found, supported), (version, 4));
                     }
                     StoreError::UnknownFormat(found) => {
                         assert_eq!((found, found < 0), (version, true))

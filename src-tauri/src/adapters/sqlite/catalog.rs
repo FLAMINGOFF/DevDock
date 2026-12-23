@@ -188,12 +188,14 @@ impl ProjectStore {
         .await
     }
 
-    /// 记录用户主动打开项目的时间。
+    /// 记录用户主动打开项目的时间和次序。
     pub async fn touch_project(&self, id: &ProjectId, at_ms: i64) -> StoreResult<()> {
         let id = id.clone();
         self.write(move |tx| {
             let changed = tx.execute(
-                "UPDATE projects SET last_opened_ms = ?2 WHERE id = ?1",
+                "UPDATE projects SET last_opened_ms = ?2,
+                   last_opened_seq = (SELECT max(last_opened_seq) + 1 FROM projects)
+                 WHERE id = ?1",
                 params![id.as_str(), at_ms],
             )?;
             require_one(changed, "项目")
@@ -304,20 +306,20 @@ impl ProjectStore {
         .await
     }
 
+    /// 更新一棵工作树的分支与 HEAD。`reading` 是查询之前领取的序号。
     pub async fn refresh_worktree(
         &self,
         id: &WorktreeId,
         branch: Option<String>,
         head: Option<Oid>,
         checked_ms: i64,
+        reading: &Reading,
     ) -> StoreResult<()> {
-        let id = id.clone();
+        let (id, reading) = (id.clone(), reading.clone());
         self.write(move |tx| {
-            tx.execute(
-                "UPDATE worktrees SET branch = ?2, head_oid = ?3, checked_ms = ?4
-                 WHERE id = ?1 AND checked_ms <= ?4",
-                params![id.as_str(), branch, head.map(String::from), checked_ms],
-            )?;
+            let (branch, head) = (branch.as_deref(), head.as_ref());
+            refresh_worktree(tx, &id, branch, head, checked_ms, &reading)?;
+            reading.record([Subject::Worktree(id)]);
             Ok(())
         })
         .await
@@ -399,13 +401,13 @@ fn roots(tx: &Transaction<'_>) -> StoreResult<Vec<Root>> {
     )
 }
 
-/// 固定的在前，其余按用户主动打开的时间排序。扫描时间不参与排序。
+/// 固定的在前，其余最后打开的在前，没有主动打开过的排在最后。扫描不影响排序。
 fn projects(tx: &Transaction<'_>) -> StoreResult<Vec<Project>> {
     collect(
         tx,
         &format!(
-            "{SELECT_PROJECT} ORDER BY pinned DESC, last_opened_ms IS NULL,
-             last_opened_ms DESC, name COLLATE NOCASE, id"
+            "{SELECT_PROJECT} ORDER BY pinned DESC, last_opened_seq DESC,
+             name COLLATE NOCASE, id"
         ),
         [],
         project_from_row,
@@ -603,6 +605,11 @@ fn apply_repository(
             [owner.as_str()],
         )?;
     }
+    let mut subjects = vec![
+        repository,
+        Subject::Project(project_id.clone()),
+        Subject::Project(owner.clone()),
+    ];
     let mut held = Vec::new();
     for item in &found.worktrees {
         let id = match upsert_worktree(tx, &owner, item, checked_ms, reading)? {
@@ -613,6 +620,7 @@ fn apply_repository(
             }
             Placed::Elsewhere => continue,
         };
+        subjects.push(Subject::Worktree(id.clone()));
         // 授权前各自登记的目录，核实后发现是同一仓库的工作树，把用户数据并过来。
         let other: Option<String> = tx
             .query_row(
@@ -627,11 +635,7 @@ fn apply_repository(
         }
     }
     prune_worktrees(tx, &owner, found)?;
-    reading.record([
-        repository,
-        Subject::Project(project_id.clone()),
-        Subject::Project(owner.clone()),
-    ]);
+    reading.record(subjects);
     Ok(RepositoryOutcome::Applied {
         project_id: owner,
         held,
@@ -664,14 +668,10 @@ fn upsert_worktree(
             |row| row.get(0),
         )
         .optional()?;
-    if let Some(id) = existing {
-        // 较早开始的核对可能较晚写入，不能盖掉更新的结果。
-        tx.execute(
-            "UPDATE worktrees SET branch = ?2, head_oid = ?3, checked_ms = ?4
-             WHERE id = ?1 AND checked_ms <= ?4",
-            params![id, item.branch, head, checked_ms],
-        )?;
-        return Ok(Placed::Here(id.into()));
+    if let Some(id) = existing.map(WorktreeId::from) {
+        let branch = item.branch.as_deref();
+        refresh_worktree(tx, &id, branch, item.head.as_ref(), checked_ms, reading)?;
+        return Ok(Placed::Here(id));
     }
     let stale: Option<(String, bool, String, HeldWorktree)> = tx
         .query_row(
@@ -716,6 +716,25 @@ fn upsert_worktree(
         ],
     )?;
     Ok(Placed::Here(id))
+}
+
+/// 较早开始的核对可能较晚写入，不能盖掉更新的结果。
+fn refresh_worktree(
+    tx: &Transaction<'_>,
+    id: &WorktreeId,
+    branch: Option<&str>,
+    head: Option<&Oid>,
+    checked_ms: i64,
+    reading: &Reading,
+) -> StoreResult<()> {
+    if reading.is_outdated(&[Subject::Worktree(id.clone())]) {
+        return Ok(());
+    }
+    tx.execute(
+        "UPDATE worktrees SET branch = ?2, head_oid = ?3, checked_ms = ?4 WHERE id = ?1",
+        params![id.as_str(), branch, head.map(Oid::as_str), checked_ms],
+    )?;
+    Ok(())
 }
 
 /// Git 已不再登记、也没有任何用户数据引用的工作树可以清掉，其余保留以便提示用户。
@@ -781,8 +800,8 @@ pub(super) fn absorb_card(
     tx.execute(
         "UPDATE projects SET
            pinned = max(pinned, (SELECT pinned FROM projects WHERE id = ?1)),
-           last_opened_ms = nullif(max(coalesce(last_opened_ms, 0),
-             (SELECT coalesce(last_opened_ms, 0) FROM projects WHERE id = ?1)), 0)
+           (last_opened_ms, last_opened_seq) = (SELECT last_opened_ms, last_opened_seq
+             FROM projects WHERE id IN (?1, ?2) ORDER BY last_opened_seq DESC LIMIT 1)
          WHERE id = ?2",
         [from.as_str(), into.as_str()],
     )?;

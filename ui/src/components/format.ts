@@ -15,8 +15,8 @@ const DAY = 24 * 60 * MINUTE
 /** 相对现在的说法，越久远越简略。 */
 export function ago(ms: number, now = Date.now()): string {
   const minutes = Math.floor((now - ms) / MINUTE)
-  if (minutes < 1) return '刚刚'
-  if (minutes < 60) return `${minutes} 分钟前`
+  // 系统时间往回调过之后，之前记下的时间会在将来。只差一点时不必细说，差得多就照实写出。
+  if (Math.abs(minutes) < 60) return minutes < 1 ? '刚刚' : `${minutes} 分钟前`
   // 有夏令时的日子不是整 24 小时，所以取整。
   const days = Math.round((midnight(now) - midnight(ms)) / DAY)
   if (days === 0) return `今天 ${clock.format(ms)}`

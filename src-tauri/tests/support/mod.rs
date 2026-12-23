@@ -62,11 +62,22 @@ impl Bench {
         App::new(store, git, Arc::clone(&self.clock) as Arc<dyn Clock>)
     }
 
+    pub fn now(&self) -> i64 {
+        self.clock.now_ms()
+    }
+
     /// 让时间前进。
     pub fn advance(&self, time: Duration) {
         self.clock
             .0
             .fetch_add(time.as_millis() as i64, Ordering::SeqCst);
+    }
+
+    /// 把时间往回调，相当于系统校正了时钟。
+    pub fn turn_back(&self, time: Duration) {
+        self.clock
+            .0
+            .fetch_sub(time.as_millis() as i64, Ordering::SeqCst);
     }
 
     pub fn repo(&self, name: &str) -> Repo {
@@ -255,12 +266,13 @@ pub async fn compare(
 
 /// 记录每次查询的目录，用来证明未许可的项目没有运行过 Git。
 ///
-/// 还可以让下一次仓库身份、工作树列表、HEAD 或短号查询在读完之后停住，模拟迟到的结果。
+/// 还可以让下一次仓库身份、工作树列表、状态、HEAD 或短号查询在读完之后停住，模拟迟到的结果。
 pub struct RecordingGit {
     inner: GitCli,
     calls: Mutex<Vec<PathBuf>>,
     pub hold_next_identity: AtomicBool,
     pub hold_next_listing: AtomicBool,
+    pub hold_next_status: AtomicBool,
     pub hold_next_head: AtomicBool,
     pub hold_next_lookup: AtomicBool,
     pub held: Notify,
@@ -274,6 +286,7 @@ impl RecordingGit {
             calls: Mutex::default(),
             hold_next_identity: AtomicBool::new(false),
             hold_next_listing: AtomicBool::new(false),
+            hold_next_status: AtomicBool::new(false),
             hold_next_head: AtomicBool::new(false),
             hold_next_lookup: AtomicBool::new(false),
             held: Notify::new(),
@@ -325,7 +338,9 @@ impl GitReader for RecordingGit {
     }
     async fn status(&self, dir: &Path) -> GitResult<WorktreeStatus> {
         self.note(dir);
-        self.inner.status(dir).await
+        let status = self.inner.status(dir).await;
+        self.pause(&self.hold_next_status).await;
+        status
     }
     async fn head(&self, dir: &Path) -> GitResult<Option<Oid>> {
         self.note(dir);

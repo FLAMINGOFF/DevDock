@@ -333,7 +333,7 @@ impl App {
             }
             Err(error) => {
                 let end = RunEnd {
-                    ended_ms: self.clock.now_ms(),
+                    ended_ms: self.clock.now_ms().max(record.started_ms),
                     outcome: Outcome::Failed,
                     exit_code: None,
                     error: Some(ErrorCode::LaunchFailed),
@@ -431,8 +431,9 @@ impl App {
 }
 
 impl Plan {
+    /// 系统时间往回调过，就说不清已经过了多久，也按过期处理。
     fn expired(&self, now: i64) -> bool {
-        now - self.made_ms > PLAN_LIFETIME_MS
+        !(self.made_ms..=self.made_ms + PLAN_LIFETIME_MS).contains(&now)
     }
 }
 

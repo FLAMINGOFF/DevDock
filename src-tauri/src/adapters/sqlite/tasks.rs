@@ -51,7 +51,7 @@ impl ProjectStore {
             tasks.retain(|task| task.project_id == project);
             let runs = collect(
                 tx,
-                &format!("{SELECT_RUN} WHERE project_id = ?1 ORDER BY started_ms DESC, id DESC"),
+                &format!("{SELECT_RUN} WHERE project_id = ?1 ORDER BY started_seq DESC"),
                 [project.as_str()],
                 run_from_row,
             )?;
@@ -120,6 +120,8 @@ impl ProjectStore {
     }
 
     /// 登记一次运行。任务已有未结束的记录时不再登记，返回那条记录。
+    ///
+    /// 先后以登记时的序号为准。系统时间可能被调回，`started_ms` 只用来显示。
     pub async fn begin_run(&self, run: NewRun) -> StoreResult<RunRecord> {
         self.write(move |tx| {
             if let Some(active) = active(tx, &run.task_id)? {
@@ -127,8 +129,9 @@ impl ProjectStore {
             }
             let added = tx.execute(
                 "INSERT INTO runs (id, project_id, task_id, task_revision, task_name,
-                   worktree_id, cwd_display_path, started_ms)
-                 SELECT ?1, project_id, id, revision, name, worktree_id, ?4, ?5
+                   worktree_id, cwd_display_path, started_ms, started_seq)
+                 SELECT ?1, project_id, id, revision, name, worktree_id, ?4, ?5,
+                   (SELECT coalesce(max(started_seq), 0) + 1 FROM runs)
                  FROM tasks WHERE id = ?2 AND revision = ?3",
                 params![
                     run.id.as_str(),
@@ -144,7 +147,7 @@ impl ProjectStore {
             tx.execute(
                 "DELETE FROM runs WHERE task_id = ?1 AND ended_ms IS NOT NULL AND id NOT IN
                    (SELECT id FROM runs WHERE task_id = ?1
-                    ORDER BY started_ms DESC, id DESC LIMIT ?2)",
+                    ORDER BY started_seq DESC LIMIT ?2)",
                 params![run.task_id.as_str(), HISTORY],
             )?;
             active(tx, &run.task_id)?.ok_or(StoreError::NotFound("运行记录"))
@@ -188,7 +191,7 @@ impl ProjectStore {
         self.read(|tx| {
             collect(
                 tx,
-                &format!("{SELECT_RUN} WHERE ended_ms IS NULL ORDER BY started_ms, id"),
+                &format!("{SELECT_RUN} WHERE ended_ms IS NULL ORDER BY started_seq"),
                 [],
                 run_from_row,
             )
@@ -202,9 +205,14 @@ const SELECT_TASK: &str =
 const SELECT_RUN: &str = "SELECT id, project_id, task_id, task_revision, task_name, worktree_id,
     cwd_display_path, started_ms, ended_ms, outcome, exit_code, error_code FROM runs";
 
-/// 编号按时间递增，因此先建的在前。
+/// 行号按写入的先后递增，因此先建的在前。
 pub(super) fn all(tx: &Transaction<'_>) -> StoreResult<Vec<Task>> {
-    collect(tx, &format!("{SELECT_TASK} ORDER BY id"), [], task_from_row)
+    collect(
+        tx,
+        &format!("{SELECT_TASK} ORDER BY rowid"),
+        [],
+        task_from_row,
+    )
 }
 
 /// 有未结束的运行时拒绝。`condition` 里用 `?1` 指代 `value`。
