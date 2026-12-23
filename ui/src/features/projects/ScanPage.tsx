@@ -147,7 +147,7 @@ function ProjectRow({ project, overview }: { project: ScannedProject; overview: 
   const restore = useMutation({
     mutationFn: () => api.editProject(project.projectId, { hidden: false }),
   })
-  // 报告是扫描当时的内容。之后被并入其他项目的条目不再单独操作。
+  // 报告和项目列表分别读取，有变化时其中一份会先更新。
   if (!card) return null
   const git = project.markers.includes('git')
   const failure = access.error ?? access.data?.issue ?? restore.error

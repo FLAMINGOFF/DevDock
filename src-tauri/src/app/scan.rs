@@ -140,6 +140,19 @@ pub struct MissingItem {
     pub display_path: String,
 }
 
+impl MissingItem {
+    /// 找不到的这个位置是否仍然登记着。移除或者改到别处之后，就不必再提。
+    pub(super) fn is_registered(&self, catalog: &Catalog) -> bool {
+        let id = &self.project_id;
+        let here = |path: &str| path == self.display_path;
+        match self.kind {
+            MissingKind::Project => catalog.project(id).is_some_and(|it| here(&it.display_path)),
+            MissingKind::Worktree => catalog.worktrees_of(id).any(|it| here(&it.display_path)),
+            MissingKind::Material => catalog.links_of(id).any(|it| here(&it.display_path)),
+        }
+    }
+}
+
 /// 每个根最新一轮扫描的代数与取消句柄。
 #[derive(Default)]
 pub(super) struct Registry(Mutex<HashMap<RootId, Slot>>);
@@ -254,6 +267,19 @@ impl App {
     /// 最近一轮扫描的报告。应用重启后为空，直到再次扫描。
     pub fn last_report(&self, root: &RootId) -> Option<ScanReport> {
         self.session.lock().unwrap().reports.get(root).cloned()
+    }
+
+    /// 给用户看的扫描结果：上一轮扫描之后移除、合并或改到别处的，不再列出。
+    pub async fn scan_report(&self, root: &RootId) -> AppResult<Option<ScanReport>> {
+        let Some(mut report) = self.last_report(root) else {
+            return Ok(None);
+        };
+        let catalog = self.store.catalog().await?;
+        let registered = |id: &ProjectId| catalog.project(id).is_some();
+        report.projects.retain(|item| registered(&item.project_id));
+        report.linked.retain(|item| registered(&item.project_id));
+        report.missing.retain(|item| item.is_registered(&catalog));
+        Ok(Some(report))
     }
 
     pub async fn scan_root(&self, root: &RootId, sink: ScanSink) -> AppResult<ScanReport> {

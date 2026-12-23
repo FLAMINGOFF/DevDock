@@ -87,8 +87,11 @@ impl App {
 
     /// 写入核对过的结果，然后刷新仓库和资料。
     async fn apply_relocation(&self, project: &ProjectId, to: Relocation) -> AppResult<()> {
+        let merged = to.merges.clone();
         self.store.relocate_project(project, to).await?;
-        self.forget_missing(project);
+        if let Some(merged) = merged {
+            self.merge_in_reports(&merged, project);
+        }
         // 改绑已经完成。刷新失败时由项目页说明原因。
         let _ = self.refresh_project(project).await;
         self.updates.publish(Change::Catalog);
@@ -208,10 +211,19 @@ impl App {
         Ok((Some(KnownCommits { known, total }), Some(common)))
     }
 
-    fn forget_missing(&self, project: &ProjectId) {
+    /// 新位置在扫描结果里写的还是并进来的那个项目，改成它现在归属的。
+    fn merge_in_reports(&self, from: &ProjectId, into: &ProjectId) {
         let mut session = self.session.lock().unwrap();
         for report in session.reports.values_mut() {
-            report.missing.retain(|item| &item.project_id != project);
+            let projects = report.projects.iter_mut().map(|item| &mut item.project_id);
+            let linked = report.linked.iter_mut().map(|item| &mut item.project_id);
+            let folders = report.folders.iter_mut();
+            let materials = folders.flat_map(|item| &mut item.material_of);
+            for id in projects.chain(linked).chain(materials) {
+                if id == from {
+                    *id = into.clone();
+                }
+            }
         }
     }
 }

@@ -410,6 +410,66 @@ async fn nested_workspaces_list_the_same_project_without_copying_it() {
     }
 }
 
+/// 扫描之后又改到别处或者合并的，不再按扫描当时的样子列出。
+#[tokio::test]
+async fn the_scan_result_follows_what_has_moved_since() {
+    let bench = Bench::new();
+    let head = bench.repo("客户/App").commit("一", &[("a.txt", "1\n")]);
+    bench.folder("报告", &["报告.md"]);
+    let app = bench.open();
+    let (root, project) = scan_allowing(&app, &bench.work(), "App").await;
+    let project = project.id;
+    let added = app.attach_material(&project, &root, "报告", Some(head));
+    let report = added.await.unwrap();
+    for (from, to) in [("客户", "归档"), ("报告", "评审")] {
+        std::fs::rename(bench.work().join(from), bench.work().join(to)).unwrap();
+    }
+    scan(&app, &root).await;
+
+    let shown = async || {
+        let report = app.scan_report(&root).await.unwrap().unwrap();
+        let missing = report.missing.iter().map(|item| item.kind);
+        let projects = report.projects.iter();
+        let projects = projects.map(|item| (item.project_id.clone(), item.rel.clone()));
+        (projects.collect::<Vec<_>>(), missing.collect::<Vec<_>>())
+    };
+    let lost = [MissingKind::Project, MissingKind::Material];
+    let (projects, missing) = shown().await;
+    assert_ne!(projects[0].0, project, "新位置暂时是另一个项目");
+    assert_eq!(missing, lost);
+
+    let moved = app.relocate_project(&project, &root, "归档/App").await;
+    moved.unwrap();
+    let here = [(project.clone(), "归档/App".to_owned())];
+    // 资料还没有找到，仍要列出来。
+    assert_eq!(shown().await, (here.to_vec(), lost[1..].to_vec()));
+    assert!(!app.overview().await.unwrap().projects[0].missing);
+
+    let moved = app
+        .relocate_material(&project, &report, &root, "评审")
+        .await;
+    moved.unwrap();
+    assert_eq!(shown().await, (here.to_vec(), vec![]));
+}
+
+/// 工作树的项目登记在另一个工作区。那个工作区移除之后，这里的扫描结果不再提它。
+#[tokio::test]
+async fn the_scan_result_forgets_projects_of_a_removed_workspace() {
+    let bench = Bench::new();
+    let repo = bench.repo("主/App");
+    repo.commit("一", &[("a.txt", "1\n")]);
+    repo.detached_worktree(&bench.work().join("副/App-hotfix"));
+    let app = bench.open();
+    let (main, project) = scan_allowing(&app, &bench.work().join("主"), "App").await;
+    let side = add_root(&app, &bench.work().join("副")).await;
+    let report = scan(&app, &side).await;
+    assert_eq!(report.linked[0].project_id, project.id);
+    app.remove_root(&main).await.unwrap();
+    let report = app.scan_report(&side).await.unwrap().unwrap();
+    assert_eq!(report.linked, []);
+    assert!(app.scan_report(&main).await.unwrap().is_none());
+}
+
 #[tokio::test]
 async fn a_folder_registered_by_hand_is_listed_as_the_workspace_itself() {
     let bench = Bench::new();

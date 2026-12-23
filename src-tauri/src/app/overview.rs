@@ -86,7 +86,7 @@ impl App {
     pub async fn overview(&self) -> AppResult<Overview> {
         let seq = self.updates.seq();
         let catalog = self.store.catalog().await?;
-        let missing = self.missing_projects();
+        let missing = self.missing_projects(&catalog);
         Ok(Overview {
             seq,
             roots: catalog
@@ -116,13 +116,13 @@ impl App {
         }
     }
 
-    pub(super) fn missing_projects(&self) -> HashSet<ProjectId> {
+    fn missing_projects(&self, catalog: &Catalog) -> HashSet<ProjectId> {
         let session = self.session.lock().unwrap();
         session
             .reports
             .values()
             .flat_map(|report| &report.missing)
-            .filter(|item| item.kind == MissingKind::Project)
+            .filter(|item| item.kind == MissingKind::Project && item.is_registered(catalog))
             .map(|item| item.project_id.clone())
             .collect()
     }

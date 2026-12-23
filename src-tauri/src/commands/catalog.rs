@@ -101,7 +101,7 @@ pub async fn scan_report(
     space: Space,
     root_id: RootId,
 ) -> AppResult<Option<ScanReport>> {
-    Ok(desk.app(space).await?.last_report(&root_id))
+    desk.app(space).await?.scan_report(&root_id).await
 }
 
 /// 移除之前的预览。

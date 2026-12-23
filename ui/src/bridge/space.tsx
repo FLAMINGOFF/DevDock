@@ -102,7 +102,8 @@ export function affectedBy(space: Space, change: Change): QueryKey[] {
   const removal = [space, 'usage']
   switch (change.kind) {
     case 'catalog':
-      return [[space, 'overview'], [space, 'search'], [space, 'resume'], removal]
+      // 扫描结果只列现在还登记着的项目和位置。
+      return [[space, 'overview'], [space, 'report'], [space, 'search'], [space, 'resume'], removal]
     case 'project':
       return [[space, 'project', change.projectId], [space, 'resume'], removal]
     case 'worktree':

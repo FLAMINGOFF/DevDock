@@ -123,6 +123,10 @@ async fn a_clone_is_not_merged_while_two_decisions_differ() {
     assert!(outcome.issue.is_none(), "{:?}", outcome.issue);
     assert_eq!(outcome.project_id, main.id);
     assert_eq!(links(&main.id).await, before.0);
+    // 刚才的扫描结果里，也不再列出并过去的项目。
+    let report = app.scan_report(&root).await.unwrap().unwrap();
+    let listed = report.projects.iter().map(|item| &item.project_id);
+    assert_eq!(listed.collect::<Vec<_>>(), [&main.id]);
 }
 
 /// 工作树删掉之后，原处放了一个独立的仓库。

@@ -440,6 +440,32 @@ test('只找到别的项目的工作树时，说明它属于哪个项目并能�
   expect(await screen.findByRole('heading', { name: 'Harbor', level: 1 })).toBeVisible()
 })
 
+test('许可之后项目并入了别的项目，正在看的扫描结果跟着更新', async () => {
+  const clone = card({ id: 'clone', name: '旧克隆', gitAccess: 'ask' })
+  const desk = new Desk({ overview: overview({ projects: [card(), clone] }) })
+  const found = [card(), clone].map(({ id, name, rel, markers, gitAccess }) => ({
+    projectId: id,
+    name,
+    rel,
+    markers,
+    gitAccess,
+    linked: [],
+  }))
+  desk.on('scan_report', () => report({ projects: found }))
+  desk.on('set_git_access', () => {
+    desk.overview = overview()
+    desk.on('scan_report', () => report({ projects: found.slice(0, 1) }))
+    void desk.tell({ kind: 'catalog' })
+    return { projectId: 'harbor', issue: null }
+  })
+  const user = desk.open()
+  await user.click(await screen.findByRole('button', { name: 'work' }))
+  await user.click(await screen.findByRole('button', { name: '允许读取 旧克隆 的 Git 状态' }))
+  await waitFor(() => expect(screen.queryByText('旧克隆')).toBeNull())
+  const title = within(screen.getByRole('main')).getByRole('heading', { name: '项目' })
+  await waitFor(() => expect(title.closest('summary')).toHaveTextContent(/^项目1$/))
+})
+
 test('目录早已从另一个工作区登记过时，登记之后也能直接打开', async () => {
   const inner = card({ id: 'notes', rootId: 'inner', name: '笔记', rel: '', markers: [] })
   const desk = new Desk()
