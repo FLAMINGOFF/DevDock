@@ -74,7 +74,8 @@ impl ProjectStore {
 
     /// 用户给 `project` 的一份资料指定了新位置。它从此算作手工添加的，重扫不会因为名称不合规则而收回。
     ///
-    /// 新位置已经是另一份资料时，两份并成一份。两份各有决定、结果又不同，就拒绝，不替用户取舍。
+    /// 新位置已经是另一份资料时，两份并成一份。两份各有决定、结果又不同，就拒绝，不替用户取舍。新位置
+    /// 已经是工作区、项目或工作树时也拒绝，和手工添加时一样。
     pub async fn relocate_material(
         &self,
         project: &ProjectId,
@@ -83,6 +84,7 @@ impl ProjectStore {
         let project = project.clone();
         self.write(move |tx| {
             tx.pragma_update(None, "defer_foreign_keys", true)?;
+            materials::require_vacant(tx, &to.key)?;
             let catalog = catalog(tx)?;
             let contradictions = catalog.contradictions(|link| {
                 let moved = link.material_id == to.id;

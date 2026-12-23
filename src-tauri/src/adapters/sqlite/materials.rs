@@ -79,16 +79,7 @@ impl ProjectStore {
     ) -> StoreResult<MaterialLink> {
         let project = project.clone();
         self.write(move |tx| {
-            let is_root: bool = tx.query_row(
-                "SELECT EXISTS (SELECT 1 FROM roots WHERE path_key = ?1)",
-                [item.key.as_str()],
-                |row| row.get(0),
-            )?;
-            if is_root || catalog::is_occupied(tx, &item.key)? {
-                return Err(StoreError::Conflict(
-                    "这个目录已经是工作区、项目或工作树，不能再作为资料。",
-                ));
-            }
+            require_vacant(tx, &item.key)?;
             insert_material(tx, &item)?;
             let state = match item.oid {
                 Some(_) => LinkState::Confirmed,
@@ -226,6 +217,21 @@ pub(super) fn all(tx: &Transaction<'_>) -> StoreResult<Vec<MaterialLink>> {
 const SELECT_LINK: &str = "SELECT l.material_id, l.project_id, m.root_id, m.path_key,
     m.display_path, l.rev_hint, l.full_oid, l.state, l.manual
     FROM material_links l JOIN materials m ON m.id = l.material_id";
+
+/// 用户指定的资料目录不能另有身份。
+pub(super) fn require_vacant(tx: &Transaction<'_>, key: &PathKey) -> StoreResult<()> {
+    let is_root: bool = tx.query_row(
+        "SELECT EXISTS (SELECT 1 FROM roots WHERE path_key = ?1)",
+        [key.as_str()],
+        |row| row.get(0),
+    )?;
+    if is_root || catalog::is_occupied(tx, key)? {
+        return Err(StoreError::Conflict(
+            "这个目录已经是工作区、项目或工作树，不能再作为资料。",
+        ));
+    }
+    Ok(())
+}
 
 fn insert_material(tx: &Transaction<'_>, item: &FoundMaterial) -> StoreResult<()> {
     tx.execute(

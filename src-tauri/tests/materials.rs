@@ -515,6 +515,32 @@ async fn ignoring_a_material_twice_is_one_decision() {
     );
 }
 
+/// 手工添加时不能选的目录，改位置的时候也不能选。
+#[tokio::test]
+async fn a_material_cannot_move_onto_a_registered_folder() {
+    let bench = Bench::new();
+    let repo = bench.repo("App");
+    let head = repo.commit("一", &[("a.txt", "1\n")]);
+    repo.detached_worktree(&bench.work().join("App-hotfix"));
+    bench.folder("笔记", &["go.mod"]);
+    bench.folder("报告", &["报告.md"]);
+    let app = bench.open();
+    let (root, project) = scan_allowing(&app, &bench.work(), "App").await;
+    let project = project.id;
+    let added = app.attach_material(&project, &root, "报告", Some(head));
+    let id = added.await.unwrap();
+    std::fs::remove_dir_all(bench.work().join("报告")).unwrap();
+    let before = app.materials(&project).await.unwrap();
+    for (rel, what) in [("笔记", "项目"), ("App-hotfix", "工作树"), ("", "工作区")] {
+        let added = app.attach_material(&project, &root, rel, None).await;
+        let moved = app.relocate_material(&project, &id, &root, rel).await;
+        let refused = moved.unwrap_err();
+        assert_eq!(refused.code, ErrorCode::InvalidInput, "{what}");
+        assert_eq!(refused.message, added.unwrap_err().message, "{what}");
+        assert_eq!(app.materials(&project).await.unwrap(), before, "{what}");
+    }
+}
+
 /// 项目改到新位置，那里已经登记成另一个项目。两边对资料的决定不同时先说明，不悄悄丢掉其中一个。
 #[tokio::test]
 async fn a_move_that_would_drop_a_decision_is_refused() {
