@@ -382,7 +382,7 @@ const SELECT_PROJECT: &str = "SELECT id, root_id, path_key, display_path, name, 
 const SELECT_WORKTREE: &str = "SELECT id, project_id, path_key, display_path, branch,
     head_oid, checked_ms FROM worktrees";
 
-fn catalog(tx: &Transaction<'_>) -> StoreResult<Catalog> {
+pub(super) fn catalog(tx: &Transaction<'_>) -> StoreResult<Catalog> {
     Ok(Catalog {
         roots: roots(tx)?,
         projects: projects(tx)?,
@@ -571,6 +571,14 @@ fn apply_repository(
         (Some(owner), Some(_)) if &owner == project_id => owner,
         // 目录换成了另一个项目的工作树，用户确认之后连同记录一起并过去。
         (Some(owner), Some(_)) if rebind => {
+            let records = catalog(tx)?;
+            let contradictions = records.contradictions(|link| {
+                let merged = &link.project_id == project_id;
+                (if merged { &owner } else { &link.project_id }, &link.key)
+            });
+            if let Some(materials) = contradictions {
+                return Err(StoreError::Contradiction(materials));
+            }
             let own = worktrees(tx, project_id)?
                 .into_iter()
                 .find(|tree| tree.key == current.key)

@@ -60,6 +60,11 @@ pub enum StoreError {
     RepositoryChanged,
     #[error("{0}")]
     Conflict(&'static str),
+    #[error(
+        "这里现在是另一个项目的工作树，要和那个项目合并。但是{0}在两边的决定不同，只能留下一个。\
+         请先对其中一边撤销确认或恢复建议，再重新确认。"
+    )]
+    Contradiction(String),
     #[error("还有任务在运行。请先停止它。")]
     Running,
     #[error("读取期间收回了 Git 查询许可，这次的结果没有写入。")]
@@ -77,7 +82,7 @@ impl From<StoreError> for AppError {
             StoreError::Stale => ErrorCode::Stale,
             StoreError::NotFound(_) => ErrorCode::NotFound,
             StoreError::RepositoryChanged => ErrorCode::RepoChanged,
-            StoreError::Conflict(_) => ErrorCode::InvalidInput,
+            StoreError::Conflict(_) | StoreError::Contradiction(_) => ErrorCode::InvalidInput,
             StoreError::Running => ErrorCode::RunActive,
             StoreError::NotAllowed => ErrorCode::GitNotAllowed,
             StoreError::Superseded => ErrorCode::Cancelled,

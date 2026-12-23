@@ -126,6 +126,12 @@ impl App {
             merges: merges.map(|other| other.id.clone()),
             key,
         };
+        if let Some(materials) = relocation.contradictions(id, &catalog) {
+            return Err(AppError::invalid(format!(
+                "改到这里要合并两边的记录，但是{materials}在两边的决定不同，只能留下一个。\
+                 请先对其中一边撤销确认或恢复建议，再重新选择位置。",
+            )));
+        }
         let merges = merges.map(|other| other.name.clone());
         Ok(Checked {
             preview: RelocationPreview {

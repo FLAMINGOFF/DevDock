@@ -485,6 +485,129 @@ async fn a_material_does_not_replace_another_decision_at_its_new_place() {
     );
 }
 
+/// 忽略的是这份资料，两边各自解析到哪个提交并不影响，可以合成一条。
+#[tokio::test]
+async fn ignoring_a_material_twice_is_one_decision() {
+    let bench = Bench::new();
+    let repo = bench.repo("App");
+    let commits = ["一", "二"].map(|text| repo.commit(text, &[("a.txt", text)]));
+    let names = ["原来的", "现在的"];
+    let app = bench.open();
+    for name in names {
+        bench.folder(name, &["报告.md"]);
+    }
+    let (root, project) = scan_allowing(&app, &bench.work(), "App").await;
+    let project = project.id;
+    for (name, oid) in names.iter().zip(commits) {
+        let added = app.attach_material(&project, &root, name, Some(oid)).await;
+        added.unwrap();
+        review(&app, &project, name, ReviewDecision::Ignore).await;
+    }
+    let moved = material(&app, &project, "原来的").await.material_id;
+    std::fs::remove_dir_all(bench.work().join("原来的")).unwrap();
+    let to = app.relocate_material(&project, &moved, &root, "现在的");
+    to.await.unwrap();
+    let links = app.materials(&project).await.unwrap();
+    assert_eq!(links.len(), 1);
+    assert_eq!(
+        (&links[0].material_id, links[0].state),
+        (&moved, LinkState::Ignored)
+    );
+}
+
+/// 项目改到新位置，那里已经登记成另一个项目。两边对资料的决定不同时先说明，不悄悄丢掉其中一个。
+#[tokio::test]
+async fn a_move_that_would_drop_a_decision_is_refused() {
+    let bench = Bench::new();
+    let repo = bench.repo("客户/App");
+    let old = repo.commit("一", &[("a.txt", "1\n")]);
+    let new = repo.commit("二", &[("a.txt", "2\n")]);
+    // 一份跟着项目搬走，在新位置又被找到一次。另一份留在原处，两个项目都引用它。
+    let beside = format!("App-review-{}", short(&old));
+    bench.folder(&format!("客户/{beside}"), &["报告.md"]);
+    bench.folder("共用", &["报告.md"]);
+    let git = RecordingGit::new();
+    let app = Arc::new(bench.open_with(git.clone()));
+    let (root, project) = scan_allowing(&app, &bench.work(), "App").await;
+    let (moved, place) = (project.id, "归档/App");
+    let confirm = |oid: &Oid| ReviewDecision::Confirm { oid: oid.clone() };
+    review(&app, &moved, &beside, confirm(&old)).await;
+    let shared = app.attach_material(&moved, &root, "共用", Some(old.clone()));
+    shared.await.unwrap();
+
+    std::fs::rename(bench.work().join("客户"), bench.work().join("归档")).unwrap();
+    scan(&app, &root).await;
+    let mut projects = app.projects().await.unwrap().into_iter();
+    let found = projects.find(|item| item.id != moved).unwrap().id;
+    let outcome = app.set_git_access(&found, true).await.unwrap();
+    assert!(outcome.issue.is_none(), "{:?}", outcome.issue);
+    let decisions = async || {
+        let mut all = Vec::new();
+        for project in [&moved, &found] {
+            all.push(app.materials(project).await.unwrap_or_default());
+        }
+        all
+    };
+    let refused = async |name: &str, label: &str| {
+        let before = decisions().await;
+        for attempt in [
+            app.preview_relocation(&moved, &root, place).await.err(),
+            app.relocate_project(&moved, &root, place).await.err(),
+        ] {
+            let error = attempt.unwrap_or_else(|| panic!("{label}"));
+            assert_eq!(error.code, ErrorCode::InvalidInput, "{label}");
+            let named = error.message.contains(&format!("「{name}」"));
+            assert!(named, "{label}：{}", error.message);
+        }
+        assert_eq!(decisions().await, before, "{label}");
+    };
+    review(&app, &found, &beside, ReviewDecision::Ignore).await;
+    refused(&beside, "一起搬走的资料").await;
+    review(&app, &found, &beside, ReviewDecision::Reopen).await;
+    let shared = app.attach_material(&found, &root, "共用", Some(new));
+    shared.await.unwrap();
+    refused("共用", "两个项目共用的资料").await;
+
+    // 撤销其中一个就可以改了。写入前的最后一刻又有了不同的决定，也不能照旧写入。
+    review(&app, &found, "共用", ReviewDecision::Reopen).await;
+    let preview = app.preview_relocation(&moved, &root, place).await.unwrap();
+    assert_eq!(
+        (preview.merges.as_deref(), preview.materials),
+        (Some("App"), 1)
+    );
+    git.hold_next_identity.store(true, Ordering::SeqCst);
+    let late = tokio::spawn({
+        let (app, id, root) = (app.clone(), moved.clone(), root.clone());
+        let seen = preview.seen.clone();
+        async move { app.confirm_relocation(&id, &root, place, seen).await }
+    });
+    git.until_held().await;
+    review(&app, &found, &beside, ReviewDecision::Ignore).await;
+    let before = decisions().await;
+    git.release.notify_one();
+    assert_eq!(late.await.unwrap().unwrap_err().code, ErrorCode::Stale);
+    assert_eq!(decisions().await, before);
+
+    review(&app, &found, &beside, ReviewDecision::Reopen).await;
+    app.confirm_relocation(&moved, &root, place, preview.seen)
+        .await
+        .unwrap();
+    assert_eq!(app.projects().await.unwrap().len(), 1);
+    let links = app.materials(&moved).await.unwrap();
+    let links: Vec<_> = links
+        .iter()
+        .map(|link| (link.key.name(), link.state, link.oid.as_ref()))
+        .collect();
+    let confirmed = LinkState::Confirmed;
+    assert_eq!(
+        links,
+        [
+            ("共用", confirmed, Some(&old)),
+            (&beside[..], confirmed, Some(&old)),
+        ]
+    );
+}
+
 #[tokio::test]
 async fn a_moved_project_is_not_suggested_as_material() {
     let bench = Bench::new();

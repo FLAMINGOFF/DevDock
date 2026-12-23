@@ -1,6 +1,6 @@
 //! 已登记对象：扫描根、项目、工作树、资料关联和书签。
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -129,6 +129,16 @@ impl MaterialLink {
     /// 用户在上面做过选择：确认、忽略，或者手工添加。其余的是可以随时重新得到的建议。
     pub fn is_decided(&self) -> bool {
         self.manual || self.state != LinkState::Candidate
+    }
+
+    /// 用户的决定：确认到哪个提交，或者忽略。还没有决定时为空。
+    fn decision(&self) -> Option<(LinkState, Option<&Oid>)> {
+        match self.state {
+            LinkState::Candidate => None,
+            LinkState::Confirmed => Some((self.state, self.oid.as_ref())),
+            // 忽略的是这份资料，目录名里的编号解析到哪个提交并不影响。
+            LinkState::Ignored => Some((self.state, None)),
+        }
     }
 }
 
@@ -297,6 +307,30 @@ impl Catalog {
                 .map(|item| (&item.id, item))
                 .collect(),
         }
+    }
+
+    /// 几条资料关联要合成一条，用户的决定却互相矛盾的资料。只能留下一个决定，所以这时不能合并。
+    ///
+    /// `place` 给出每条关联在合并之后属于哪个项目、指向哪个目录。返回给用户看的名称，没有矛盾时为空。
+    pub fn contradictions<'a>(
+        &'a self,
+        place: impl Fn(&'a MaterialLink) -> (&'a ProjectId, &'a PathKey),
+    ) -> Option<String> {
+        let mut decisions = HashMap::new();
+        let mut folders = BTreeSet::new();
+        for link in &self.links {
+            if let Some(decision) = link.decision() {
+                let place = place(link);
+                if *decisions.entry(place).or_insert(decision) != decision {
+                    folders.insert(place.1);
+                }
+            }
+        }
+        let first = folders.first()?.name();
+        Some(match folders.len() {
+            1 => format!("「{first}」"),
+            count => format!("「{first}」等 {count} 份资料"),
+        })
     }
 
     pub fn project(&self, id: &ProjectId) -> Option<&Project> {

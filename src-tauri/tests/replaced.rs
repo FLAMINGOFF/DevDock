@@ -3,7 +3,7 @@
 
 mod support;
 
-use devdock_core::adapters::sqlite::ProjectStore;
+use devdock_core::adapters::sqlite::{ProjectStore, ReviewDecision};
 use devdock_core::app::{BookmarkDraft, ScanReport};
 use devdock_core::domain::catalog::{Catalog, GitAccess};
 use devdock_core::domain::ids::{ProjectId, WorktreeId};
@@ -82,6 +82,47 @@ async fn a_clone_turned_into_a_worktree_is_merged_after_confirmation() {
     );
     assert_eq!(trees[1].head.as_ref(), Some(&head));
     assert_eq!(codes(&scan(&app, &root).await), []);
+}
+
+/// 要合并的两个项目对同一份资料的决定不同。只能留下一个，所以先由用户取舍。
+#[tokio::test]
+async fn a_clone_is_not_merged_while_two_decisions_differ() {
+    let bench = Bench::new();
+    let app_repo = bench.repo("App");
+    let head = app_repo.commit("一", &[("a.txt", "1\n")]);
+    let clone = bench.repo("App-b");
+    let other = clone.commit("别的历史", &[("b.txt", "2\n")]);
+    bench.folder("共用", &["报告.md"]);
+    let app = bench.open();
+    let (root, main) = scan_allowing(&app, &bench.work(), "App").await;
+    let old = project_at(&app, "App-b").await;
+    app.set_git_access(&old.id, true).await.unwrap();
+    for (project, oid) in [(&main.id, &head), (&old.id, &other)] {
+        let added = app.attach_material(project, &root, "共用", Some(oid.clone()));
+        added.await.unwrap();
+    }
+    std::fs::remove_dir_all(&clone.dir).unwrap();
+    app_repo.detached_worktree(&clone.dir);
+    scan(&app, &root).await;
+
+    let links = async |project: &ProjectId| app.materials(project).await.unwrap_or_default();
+    let before = (links(&main.id).await, links(&old.id).await);
+    let outcome = app.set_git_access(&old.id, true).await.unwrap();
+    let issue = outcome.issue.unwrap();
+    assert_eq!(issue.code, ErrorCode::InvalidInput);
+    assert!(issue.message.contains("「共用」"), "{}", issue.message);
+    assert_eq!(outcome.project_id, old.id);
+    assert_eq!((links(&main.id).await, links(&old.id).await), before);
+
+    let link = &before.1[0];
+    let reopen = ReviewDecision::Reopen;
+    app.review_material(&old.id, &link.material_id, seen(link), reopen)
+        .await
+        .unwrap();
+    let outcome = app.set_git_access(&old.id, true).await.unwrap();
+    assert!(outcome.issue.is_none(), "{:?}", outcome.issue);
+    assert_eq!(outcome.project_id, main.id);
+    assert_eq!(links(&main.id).await, before.0);
 }
 
 /// 工作树删掉之后，原处放了一个独立的仓库。

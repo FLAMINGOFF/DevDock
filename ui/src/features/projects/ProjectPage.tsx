@@ -2,7 +2,7 @@ import { type ReactNode, useState } from 'react'
 import { type ProjectPlace, type Tab, useNavigation } from '../../app/navigation'
 import { useOpen } from '../../app/notice'
 import { useProject, useWorktreeStatus } from '../../bridge/space'
-import type { ProjectView, WorktreeView } from '../../bridge/types'
+import type { AppError, ProjectView, WorktreeView } from '../../bridge/types'
 import { Button, IconButton } from '../../components/Button'
 import { Loading } from '../../components/bits'
 import { count } from '../../components/format'
@@ -78,9 +78,10 @@ function Project({ view, place }: { view: ProjectView; place: ProjectPlace }) {
         </>
       )}
       {allowed && (
-        <Repository view={view} tree={tree} place={place} failure={failure}>
-          {failure?.code === 'REPO_CHANGED' && <Rebind view={view} onDone={refresh} />}
-        </Repository>
+        <>
+          <Unreadable view={view} failure={failure} recheck={refresh} />
+          <Repository view={view} tree={tree} place={place} />
+        </>
       )}
       {!git && <Folder view={view} place={place} />}
     </>
@@ -145,13 +146,26 @@ function Header(props: {
   )
 }
 
-/** 仓库身份变了。用户确认仍是同一个项目之后才改绑。 */
-function Rebind({ view, onDone }: { view: ProjectView; onDone: () => void }) {
+/**
+ * 读不了仓库的原因。仓库身份变了时，用户确认仍是同一个项目之后才改绑。
+ *
+ * 重新核对的途中 `failure` 会暂时为空。这个组件一直在页面上，才不会忘记上次没能改绑的原因。
+ */
+function Unreadable(props: { view: ProjectView; failure: AppError | null; recheck: () => void }) {
+  const { view, failure, recheck } = props
   const access = useGitAccess(view.project.id)
+  if (!failure || view.presence !== 'present') return null
+  if (failure.code !== 'REPO_CHANGED') return <Problem failure={failure} />
+  const refused = access.error ?? access.data?.issue
   return (
-    <Button busy={access.isPending} onClick={() => access.mutate(true, { onSuccess: onDone })}>
-      确认使用现在的仓库
-    </Button>
+    <>
+      <Problem failure={failure}>
+        <Button busy={access.isPending} onClick={() => access.mutate(true, { onSuccess: recheck })}>
+          确认使用现在的仓库
+        </Button>
+      </Problem>
+      {refused && <Problem failure={refused} />}
+    </>
   )
 }
 
@@ -197,20 +211,13 @@ function Folder({ view, place }: { view: ProjectView; place: ProjectPlace }) {
   )
 }
 
-function Repository(props: {
-  view: ProjectView
-  tree: WorktreeView | null
-  place: ProjectPlace
-  failure: Parameters<typeof Problem>[0]['failure'] | null
-  children: ReactNode
-}) {
-  const { view, tree, place, failure, children } = props
+function Repository(props: { view: ProjectView; tree: WorktreeView | null; place: ProjectPlace }) {
+  const { view, tree, place } = props
   const tab = currentTab(view, place)
   const lost = place.worktreeId !== null && tree !== null && tree.id !== place.worktreeId
   const away = awayTree(view, place)
   return (
     <>
-      {failure && view.presence === 'present' && <Problem failure={failure}>{children}</Problem>}
       {lost && (
         <p className="note warn">
           {away ? (

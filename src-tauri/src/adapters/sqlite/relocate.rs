@@ -2,8 +2,9 @@
 
 use rusqlite::{OptionalExtension, Transaction, params};
 
-use super::catalog::{absorb_card, project, require_one, worktrees};
+use super::catalog::{absorb_card, catalog, project, require_one, worktrees};
 use super::{ProjectStore, StoreError, StoreResult, materials};
+use crate::domain::catalog::Catalog;
 use crate::domain::ids::{MaterialId, ProjectId, RootId, WorktreeId};
 use crate::domain::location::PathKey;
 
@@ -23,6 +24,22 @@ pub struct Relocation {
     pub merges: Option<ProjectId>,
 }
 
+impl Relocation {
+    /// 改绑 `project` 之后要合成一条、用户的决定却互相矛盾的资料。有这样的资料就不能改绑，否则会
+    /// 悄悄丢掉其中一个决定。
+    pub fn contradictions(&self, project: &ProjectId, catalog: &Catalog) -> Option<String> {
+        catalog.contradictions(|link| {
+            let merged = self.merges.as_ref() == Some(&link.project_id);
+            let mut moved = self.materials.iter();
+            let moved = moved.find(|moved| moved.id == link.material_id);
+            (
+                if merged { project } else { &link.project_id },
+                moved.map_or(&link.key, |moved| &moved.key),
+            )
+        })
+    }
+}
+
 /// 一份资料的新位置。
 #[derive(Debug, Clone, Hash)]
 pub struct MovedMaterial {
@@ -38,6 +55,10 @@ impl ProjectStore {
         self.write(move |tx| {
             // 相关的表互相引用，逐表更新时允许暂时不一致，提交时再检查。
             tx.pragma_update(None, "defer_foreign_keys", true)?;
+            // 核对的时候还没有矛盾，是用户后来又做了决定。
+            if to.contradictions(&id, &catalog(tx)?).is_some() {
+                return Err(StoreError::Stale);
+            }
             relocate_project(tx, &id, &to)?;
             for moved in &to.materials {
                 relocate_material(tx, moved)?;
@@ -62,7 +83,12 @@ impl ProjectStore {
         let project = project.clone();
         self.write(move |tx| {
             tx.pragma_update(None, "defer_foreign_keys", true)?;
-            if decisions_differ(tx, &to)? {
+            let catalog = catalog(tx)?;
+            let contradictions = catalog.contradictions(|link| {
+                let moved = link.material_id == to.id;
+                (&link.project_id, if moved { &to.key } else { &link.key })
+            });
+            if contradictions.is_some() {
                 return Err(StoreError::Conflict(
                     "新位置已经是另一份资料。两份都处理过，而且结果不同。\
                      请先对其中一份撤销确认或恢复建议，再改到这里。",
@@ -224,21 +250,6 @@ fn keep_as_manual(
         [project.as_str(), material.as_str()],
     )?;
     Ok(())
-}
-
-/// 这份资料和登记在新位置的那一份，是否在同一个项目里有不同的决定。
-fn decisions_differ(tx: &Transaction<'_>, to: &MovedMaterial) -> StoreResult<bool> {
-    Ok(tx.query_row(
-        "SELECT EXISTS (
-           SELECT 1 FROM material_links own
-             JOIN material_links other ON other.project_id = own.project_id
-             JOIN materials there ON there.id = other.material_id
-           WHERE own.material_id = ?1 AND there.path_key = ?2 AND there.id <> ?1
-             AND own.state <> 'candidate' AND other.state <> 'candidate'
-             AND (own.state <> other.state OR own.full_oid IS NOT other.full_oid))",
-        [to.id.as_str(), to.key.as_str()],
-        |row| row.get(0),
-    )?)
 }
 
 fn relocate_material(tx: &Transaction<'_>, to: &MovedMaterial) -> StoreResult<()> {

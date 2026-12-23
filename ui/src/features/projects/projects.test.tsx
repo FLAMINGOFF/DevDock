@@ -584,6 +584,32 @@ test('仓库换过之后，确认才改绑，之后不再提示', async () => {
   await waitFor(() => expect(screen.queryByRole('alert')).toBeNull())
 })
 
+test('确认之后仍然不能改绑时说明原因，处理好了再确认', async () => {
+  const desk = new Desk()
+  let bound = false
+  desk.on('refresh_project', ({ projectId }) => {
+    if (!bound) throw failure('REPO_CHANGED', '这个目录对应的仓库和之前登记的不同。')
+    return projectId
+  })
+  const differ = failure('INVALID_INPUT', '有资料在两边的决定不同。')
+  desk.on('set_git_access', ({ projectId }) => ({ projectId, issue: differ }))
+  const user = await open(desk, 'Harbor')
+  const confirm = () => screen.findByRole('button', { name: '确认使用现在的仓库' })
+  await user.click(await confirm())
+  expect(await screen.findByText('有资料在两边的决定不同。')).toBeVisible()
+  // 重新核对的结果还是仓库不同，原因不会被它冲掉。
+  await waitFor(() => expect(desk.got('refresh_project')).toHaveLength(2))
+  expect(await screen.findByText(/仓库和之前登记的不同/)).toBeVisible()
+  expect(screen.getByText('有资料在两边的决定不同。')).toBeVisible()
+
+  desk.on('set_git_access', ({ projectId }) => {
+    bound = true
+    return { projectId, issue: null }
+  })
+  await user.click(await confirm())
+  await waitFor(() => expect(screen.queryByRole('alert')).toBeNull())
+})
+
 test('正在看的目录换成别的仓库时直接给出确认，之后重新监听', async () => {
   const desk = new Desk()
   desk.on('set_git_access', ({ projectId }) => {
