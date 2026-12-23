@@ -577,11 +577,19 @@ export type ScanEvent = { "kind": "started", rootId: RootId, generation: number,
 /**
  * 一轮扫描的结果，供「扫描结果」页展示。
  */
-export type ScanReport = { rootId: RootId, generation: number, finishedMs: number, completeness: Completeness, projects: Array<ScannedProject>,
+export type ScanReport = { rootId: RootId, generation: number, finishedMs: number, completeness: Completeness,
 /**
- * 属于另一处项目的工作树。那个项目不在这个工作区里，或者这一轮没有扫描到它。
+ * 登记在这个工作区的位置上、目录也还在的全部项目，不论是从哪个工作区登记的。
  */
-linked: Array<LinkedFolder>, folders: Array<ScannedFolder>, skipped: Array<Skipped>, missing: Array<MissingItem>, issues: Array<Issue>, };
+projects: Array<ScannedProject>,
+/**
+ * 这里的工作树，它的项目在别处或者找不到了。
+ */
+linked: Array<LinkedFolder>,
+/**
+ * 还没有登记的普通目录。
+ */
+folders: Array<ScannedFolder>, skipped: Array<Skipped>, missing: Array<MissingItem>, issues: Array<Issue>, };
 
 export type ScannedFolder = { rel: string,
 /**

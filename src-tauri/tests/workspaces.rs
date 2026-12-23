@@ -3,11 +3,12 @@
 mod support;
 
 use std::path::Path;
+use std::sync::Arc;
 
-use devdock_core::adapters::sqlite::ReviewDecision;
+use devdock_core::adapters::sqlite::{ProjectEdit, ReviewDecision};
 use devdock_core::app::{
-    BookmarkDraft, Completeness, LinkedFolder, MissingKind, RootUsage, ScanReport, TaskDraft,
-    TaskSeen,
+    BookmarkDraft, Completeness, LinkedFolder, MissingKind, RootUsage, ScanEvent, ScanReport,
+    TaskDraft, TaskSeen,
 };
 use devdock_core::domain::ids::{MaterialId, ProjectId, RootId};
 use devdock_core::domain::material::LinkState;
@@ -394,6 +395,89 @@ async fn nested_workspaces_list_the_same_project_without_copying_it() {
         assert!(scan(&app, inner).await.missing.is_empty());
         assert!(app.last_report(outer).unwrap().missing.is_empty());
     }
+}
+
+#[tokio::test]
+async fn a_folder_registered_by_hand_is_listed_as_the_workspace_itself() {
+    let bench = Bench::new();
+    let notes = bench.folder("笔记", &["一.md"]);
+    bench.folder("笔记/附件", &["图.md"]);
+    let app = bench.open();
+    let outer = add_root(&app, &bench.work()).await;
+    let inner = add_root(&app, &notes).await;
+    assert_eq!(listed(&scan(&app, &inner).await), []);
+
+    let project = app.register_folder(&outer, "笔记").await.unwrap();
+    let check = async |app: &App| {
+        let report = scan(app, &inner).await;
+        assert_eq!(listed(&report), [("", vec![])]);
+        assert_eq!(report.projects[0].project_id, project.id);
+        let folders: Vec<_> = report.folders.iter().map(|item| &item.rel[..]).collect();
+        assert_eq!(folders, ["附件"], "里面的目录仍然可以单独登记");
+        assert_eq!(listed(&scan(app, &outer).await), [("笔记", vec![])]);
+        assert_eq!(app.projects().await.unwrap().len(), 1);
+    };
+    check(&app).await;
+    // 从列表移除过的也要列出，用户在这里恢复它。
+    let hidden = ProjectEdit {
+        hidden: Some(true),
+        ..ProjectEdit::default()
+    };
+    app.edit_project(&project.id, hidden).await.unwrap();
+    check(&app).await;
+    drop(app);
+    check(&bench.open()).await;
+}
+
+#[tokio::test]
+async fn projects_the_scan_does_not_reach_are_still_listed() {
+    let bench = Bench::new();
+    // 外层最多向下看两级，也不进入名为 build 的目录。
+    let repo = bench.repo("甲/乙/丙/App");
+    repo.commit("一", &[("a.txt", "1\n")]);
+    repo.detached_worktree(&bench.work().join("甲/乙/丙/App-hotfix"));
+    bench.folder("build/工具", &["go.mod"]);
+    bench.folder("近处", &["go.mod"]);
+    let app = bench.open();
+    let outer = add_root(&app, &bench.work()).await;
+    assert_eq!(listed(&scan(&app, &outer).await), [("近处", vec![])]);
+    let (_, project) = scan_allowing(&app, &bench.work().join("甲/乙/丙"), "App").await;
+    let tools = add_root(&app, &bench.work().join("build")).await;
+    scan(&app, &tools).await;
+
+    let all = [
+        ("build/工具", vec![]),
+        ("甲/乙/丙/App", vec!["甲/乙/丙/App-hotfix"]),
+        ("近处", vec![]),
+    ];
+    let report = scan(&app, &outer).await;
+    assert_eq!(report.completeness, Completeness::Complete);
+    assert_eq!(listed(&report), all);
+    // 中途停下时，已经登记的也不会从列表里消失。
+    let app = Arc::new(app);
+    let (stopper, target) = (Arc::clone(&app), outer.clone());
+    let stop = Arc::new(move |event| {
+        if matches!(event, ScanEvent::Started { .. }) {
+            stopper.cancel_scan(&target);
+        }
+    });
+    let report = app.scan_root(&outer, stop).await.unwrap();
+    assert_eq!(report.completeness, Completeness::Cancelled);
+    assert_eq!(listed(&report), all);
+
+    // 目录不在了就说明找不到，不再当作这里的项目。
+    std::fs::rename(&repo.dir, bench.outside("借走")).unwrap();
+    let report = scan(&app, &outer).await;
+    assert_eq!(listed(&report), [("build/工具", vec![]), ("近处", vec![])]);
+    let gone: Vec<_> = report.missing.iter().map(|item| &item.project_id).collect();
+    assert_eq!(gone, [&project.id]);
+    let [linked] = &report.linked[..] else {
+        panic!("{:?}", report.linked);
+    };
+    assert_eq!(
+        (&linked.rel[..], &linked.project_id),
+        ("甲/乙/丙/App-hotfix", &project.id)
+    );
 }
 
 #[tokio::test]

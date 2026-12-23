@@ -72,9 +72,11 @@ pub struct ScanReport {
     pub generation: u64,
     pub finished_ms: i64,
     pub completeness: Completeness,
+    /// 登记在这个工作区的位置上、目录也还在的全部项目，不论是从哪个工作区登记的。
     pub projects: Vec<ScannedProject>,
-    /// 属于另一处项目的工作树。那个项目不在这个工作区里，或者这一轮没有扫描到它。
+    /// 这里的工作树，它的项目在别处或者找不到了。
     pub linked: Vec<LinkedFolder>,
+    /// 还没有登记的普通目录。
     pub folders: Vec<ScannedFolder>,
     pub skipped: Vec<Skipped>,
     pub missing: Vec<MissingItem>,
@@ -406,21 +408,20 @@ impl App {
         };
 
         let known = self.known_in(root).await?;
+        // 这一轮走到过的目录。它们现在是不是工作树，以刚刚看到的为准。
+        let mut walked: HashSet<_> = discovery.folders.iter().map(|it| it.key.clone()).collect();
+        walked.extend(groups.found.iter().map(|entry| entry.item.key.clone()));
         let mut found = groups.found;
         found.retain(|entry| !replaced.contains(&entry.item.key));
-        let (mut projects, linked) = known.arrange(found);
-        let mut folders = Vec::new();
-        for folder in discovery.folders {
-            // 手工登记过的普通目录算作项目，其余才列为可登记的目录。
-            match known.at(&folder.key) {
-                Some(project) => projects.push(ScannedProject::new(project, folder.rel)),
-                None if known.covers(root, &folder.key) => {}
-                None => folders.push(ScannedFolder {
-                    material_of: known.material_of(&folder.key),
-                    rel: folder.rel,
-                }),
-            }
-        }
+        let (projects, linked) = known.arrange(root, found, &walked);
+        let folders = discovery.folders.into_iter();
+        let folders = folders
+            .filter(|folder| !known.covers(root, &folder.key))
+            .map(|folder| ScannedFolder {
+                material_of: known.material_of(&folder.key),
+                rel: folder.rel,
+            })
+            .collect();
         let report = ScanReport {
             root_id: root.id.clone(),
             generation: number,
@@ -439,7 +440,10 @@ impl App {
         let mut session = self.session.lock().unwrap();
         for other in session.reports.values_mut() {
             // 互相嵌套的工作区里，另一份报告可能还写着刚刚看到的目录找不到。
-            other.missing.retain(|item| !known.present.contains(item));
+            let present = || known.present.iter().map(|(_, item)| item);
+            other
+                .missing
+                .retain(|item| !present().any(|seen| seen == item));
         }
         session.reports.insert(root.id.clone(), report.clone());
         Ok(report)
@@ -561,7 +565,7 @@ impl App {
             for (base, key, item) in expected {
                 match fs::presence(&base, &key) {
                     Presence::Missing => missing.push(item),
-                    Presence::Present => present.push(item),
+                    Presence::Present => present.push((key, item)),
                     Presence::Unknown => {}
                 }
             }
@@ -603,7 +607,7 @@ struct Owner {
 struct Known {
     catalog: Catalog,
     missing: Vec<MissingItem>,
-    present: Vec<MissingItem>,
+    present: Vec<(PathKey, MissingItem)>,
 }
 
 impl Known {
@@ -624,9 +628,18 @@ impl Known {
         links.map(|link| link.project_id.clone()).collect()
     }
 
-    /// 找到的目录各属于哪个项目。以登记的结果为准，还没有许可的按 `.git` 推断。
-    fn arrange(&self, found: Vec<Grouped>) -> (Vec<ScannedProject>, Vec<LinkedFolder>) {
-        let mut projects = Vec::new();
+    /// 这个工作区里有哪些项目，还有哪些目录是别处项目的工作树。以登记的结果为准，还没有许可的按
+    /// `.git` 推断。
+    ///
+    /// 除了找到的，登记过、目录也还在的都要列出：手工登记的普通目录没有项目标记，工作区自身可能就是其中
+    /// 一个，从别的工作区登记的也可能在这一轮没有走到的地方。`walked` 是走到过的全部目录。
+    fn arrange(
+        &self,
+        root: &Root,
+        found: Vec<Grouped>,
+        walked: &HashSet<PathKey>,
+    ) -> (Vec<ScannedProject>, Vec<LinkedFolder>) {
+        let mut projects: Vec<ScannedProject> = Vec::new();
         let mut linked = Vec::new();
         for Grouped { item, owner } in found {
             if let Some(project) = self.at(&item.key) {
@@ -643,7 +656,26 @@ impl Known {
                 project_id,
             }));
         }
-        // 归属项目也在这一轮找到的，并到它的条目里。
+        let mut present: Vec<_> = self.present.iter().collect();
+        present.sort_by_key(|(key, _)| key);
+        for (key, item) in present {
+            let Some(rel) = root.key.relative(key) else {
+                continue;
+            };
+            let project_id = item.project_id.clone();
+            match item.kind {
+                MissingKind::Project => {
+                    let listed = projects.iter().any(|item| item.project_id == project_id);
+                    let project = self.at(key).filter(|_| !listed);
+                    projects.extend(project.map(|project| ScannedProject::new(project, rel)));
+                }
+                MissingKind::Worktree if !walked.contains(key) => {
+                    linked.push(LinkedFolder { rel, project_id });
+                }
+                MissingKind::Worktree | MissingKind::Material => {}
+            }
+        }
+        // 归属项目也在这里的，并到它的条目里。
         linked.retain(|folder| {
             let owner = projects
                 .iter_mut()
